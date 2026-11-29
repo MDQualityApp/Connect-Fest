@@ -112,6 +112,12 @@
    "label": "Strictly Restrict Registration & Stalls to CNR Members (Chennai North Region)"
   },
   {
+   "default": "0",
+   "fieldname": "visitor_toggle",
+   "fieldtype": "Check",
+   "label": "Visitor Toggle"
+  },
+  {
    "default": "10",
    "fieldname": "non_bni_extra_percentage",
    "fieldtype": "Percent",

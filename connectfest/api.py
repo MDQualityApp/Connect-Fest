@@ -125,6 +125,7 @@ from connectfest.services.passes import (
 from connectfest.services.settings import (
 	admin_get_settings as _admin_get_settings,
 	admin_update_settings as _admin_update_settings,
+	admin_toggle_visitor as _admin_toggle_visitor,
 )
 from connectfest.services.queue import (
 	trigger_async_flush,
@@ -1883,6 +1884,18 @@ def admin_settings(**kwargs):
 	if req_method in ["POST", "PUT", "PATCH"]:
 		return _admin_update_settings(**kwargs)
 	return _admin_get_settings(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_toggle_visitor(visitor_toggle=None, enabled=None, status=None, **kwargs):
+	"""Toggle visitor_toggle (1/0) in ConnectFest Settings. Allowed for Administrator and Visitor Scanner."""
+	return _admin_toggle_visitor(visitor_toggle=visitor_toggle, enabled=enabled, status=status, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def toggle_visitor(visitor_toggle=None, enabled=None, status=None, **kwargs):
+	"""Alias for admin_toggle_visitor."""
+	return _admin_toggle_visitor(visitor_toggle=visitor_toggle, enabled=enabled, status=status, **kwargs)
 
 
 

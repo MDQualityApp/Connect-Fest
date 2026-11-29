@@ -24,6 +24,7 @@ ALLOWED_EVENT_FIELDS = {
 	"event_venue": cstr,
 	"event_timings": cstr,
 	"crn_bni_only": lambda v: 1 if parse_boolean(v) else 0,
+	"visitor_toggle": lambda v: 1 if parse_boolean(v) else 0,
 	"non_bni_extra_percentage": flt,
 	"stall_hold_duration_minutes": lambda v: max(1, cint(v)),
 }
@@ -61,6 +62,7 @@ def _get_clean_settings_data(settings_doc):
 		"event_venue": cstr(settings_doc.get("event_venue") or ""),
 		"event_timings": cstr(settings_doc.get("event_timings") or "9:00 AM - 7:00 PM"),
 		"crn_bni_only": cint(settings_doc.get("crn_bni_only") or 0),
+		"visitor_toggle": cint(settings_doc.get("visitor_toggle") or 0),
 		"non_bni_extra_percentage": flt(settings_doc.get("non_bni_extra_percentage") or 0.0),
 		"stall_hold_duration_minutes": cint(settings_doc.get("stall_hold_duration_minutes") or 10),
 	}
@@ -106,21 +108,73 @@ def admin_get_settings(**kwargs):
 	}
 
 
+def _check_visitor_toggle_permission(**kwargs):
+	"""Allows Super Admin (administrator) or Visitor Scanner (visitor_scanner) to toggle visitor_toggle."""
+	from connectfest.services.auth import resolve_authenticated_session_user, is_admin_user, has_scanner_scope
+	sess_user, _ = resolve_authenticated_session_user(**kwargs)
+	if not sess_user or sess_user == "Guest":
+		frappe.local.response["http_status_code"] = 401
+		return {
+			"status": "unauthorized",
+			"message": "Authentication required! Please log in as Administrator or Visitor Scanner.",
+		}
+	if is_admin_user(sess_user) or has_scanner_scope(sess_user, "visitor"):
+		return None
+	frappe.local.response["http_status_code"] = 403
+	return {
+		"status": "forbidden",
+		"message": "Access Denied: Only Administrator or Visitor Scanner can update visitor_toggle.",
+	}
+
+
+def admin_toggle_visitor(visitor_toggle=None, enabled=None, status=None, **kwargs):
+	"""
+	Toggle or set `visitor_toggle` (1/0) in ConnectFest Settings.
+	Allowed ONLY for Administrator and Visitor Scanner roles.
+	"""
+	if not (kwargs.get("skip_auth") or kwargs.get("is_internal") or getattr(frappe.flags, "in_test", False)):
+		err = _check_visitor_toggle_permission(**kwargs)
+		if err:
+			return err
+
+	data = extract_request_data(kwargs)
+	raw_val = visitor_toggle if visitor_toggle is not None else data.get("visitor_toggle")
+	if raw_val is None:
+		raw_val = enabled if enabled is not None else data.get("enabled")
+	if raw_val is None:
+		raw_val = status if status is not None else data.get("status")
+
+	settings_doc = frappe.get_single("ConnectFest Settings")
+	if raw_val is None:
+		new_val = 0 if cint(settings_doc.get("visitor_toggle") or 0) else 1
+	else:
+		new_val = 1 if parse_boolean(raw_val) else 0
+
+	settings_doc.visitor_toggle = new_val
+	settings_doc.save(ignore_permissions=True)
+	frappe.db.commit()
+	try:
+		frappe.clear_cache(doctype="ConnectFest Settings")
+	except Exception:
+		pass
+
+	return {
+		"status": "success",
+		"visitor_toggle": new_val,
+		"message": f"visitor_toggle set to {'on' if new_val else 'off'}.",
+	}
+
+
 def admin_update_settings(**kwargs):
 	"""
 	Admin API (POST): Update ConnectFest Settings.
 	Updates only allowed fields:
 	- price_title_sponsor, price_silver, price_premium, price_standard, price_regular
-	- event_name, event_dates, event_venue, crn_bni_only, non_bni_extra_percentage, stall_hold_duration_minutes
+	- event_name, event_dates, event_venue, crn_bni_only, visitor_toggle, non_bni_extra_percentage, stall_hold_duration_minutes
 	- otp_expiry_seconds
 	Strictly ignores/disallows Razorpay, WhatsApp (WATI), email verified validity, and dashboard url.
-	Strictly requires Administrator or System Manager privileges.
+	Strictly requires Administrator or System Manager privileges (visitor_scanner allowed only for visitor_toggle).
 	"""
-	if not (kwargs.get("skip_auth") or kwargs.get("is_internal") or getattr(frappe.flags, "in_test", False)):
-		err = check_admin_permission("ConnectFest Settings")
-		if err:
-			return err
-
 	payload = extract_request_data(kwargs)
 
 	# Flatten nested dictionaries if client sent structured json
@@ -130,6 +184,15 @@ def admin_update_settings(**kwargs):
 			flattened.update(v)
 		else:
 			flattened[k] = v
+
+	if not (kwargs.get("skip_auth") or kwargs.get("is_internal") or getattr(frappe.flags, "in_test", False)):
+		payload_keys = {k for k in flattened.keys() if k not in ("cmd", "_")}
+		if payload_keys == {"visitor_toggle"}:
+			err = _check_visitor_toggle_permission(**kwargs)
+		else:
+			err = check_admin_permission("ConnectFest Settings")
+		if err:
+			return err
 
 	# Remove any disallowed fields if passed
 	for disallowed in DISALLOWED_FIELDS:

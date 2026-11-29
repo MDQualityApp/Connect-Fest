@@ -472,6 +472,7 @@ def get_stalls(**kwargs):
 		res = {
 			"status": "success",
 			"crn_bni_only": 1 if crn_restriction_active else 0,
+			"visitor_toggle": 1 if cint(frappe.db.get_single_value("ConnectFest Settings", "visitor_toggle") or 0) else 0,
 			"is_crn_bni_restriction_enabled": bool(crn_restriction_active),
 			"non_bni_extra_percentage": non_bni_pct,
 			"crn_settings": {
