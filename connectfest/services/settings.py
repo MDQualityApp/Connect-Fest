@@ -35,6 +35,14 @@ ALLOWED_OTP_FIELDS = {
 	"token_expiry_days": lambda v: max(1, cint(v)),
 	"token_expiry_minutes": lambda v: max(0, cint(v)),
 	"token_expiry_seconds": lambda v: max(0, cint(v)),
+	"admin_token_expiry_unit": lambda v: cstr(v).strip().capitalize() if cstr(v).strip().capitalize() in ("Days", "Minutes", "Seconds") else "Days",
+	"admin_token_expiry_days": lambda v: max(1, cint(v)),
+	"admin_token_expiry_minutes": lambda v: max(0, cint(v)),
+	"admin_token_expiry_seconds": lambda v: max(0, cint(v)),
+	"staff_token_expiry_unit": lambda v: cstr(v).strip().capitalize() if cstr(v).strip().capitalize() in ("Days", "Minutes", "Seconds") else "Days",
+	"staff_token_expiry_days": lambda v: max(1, cint(v)),
+	"staff_token_expiry_minutes": lambda v: max(0, cint(v)),
+	"staff_token_expiry_seconds": lambda v: max(0, cint(v)),
 }
 
 # Explicitly disallowed / excluded fields
@@ -75,6 +83,14 @@ def _get_clean_settings_data(settings_doc):
 		"token_expiry_days": cint(settings_doc.get("token_expiry_days") or 30),
 		"token_expiry_minutes": cint(settings_doc.get("token_expiry_minutes") or 0),
 		"token_expiry_seconds": cint(settings_doc.get("token_expiry_seconds") or 0),
+		"admin_token_expiry_unit": cstr(settings_doc.get("admin_token_expiry_unit") or "Days"),
+		"admin_token_expiry_days": cint(settings_doc.get("admin_token_expiry_days") or 30),
+		"admin_token_expiry_minutes": cint(settings_doc.get("admin_token_expiry_minutes") or 0),
+		"admin_token_expiry_seconds": cint(settings_doc.get("admin_token_expiry_seconds") or 0),
+		"staff_token_expiry_unit": cstr(settings_doc.get("staff_token_expiry_unit") or "Days"),
+		"staff_token_expiry_days": cint(settings_doc.get("staff_token_expiry_days") or 30),
+		"staff_token_expiry_minutes": cint(settings_doc.get("staff_token_expiry_minutes") or 0),
+		"staff_token_expiry_seconds": cint(settings_doc.get("staff_token_expiry_seconds") or 0),
 	}
 
 	return {

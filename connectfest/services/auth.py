@@ -802,24 +802,69 @@ def get_token_expiry_days():
 		return 30
 
 
-def get_token_expiry_seconds():
-	"""
-	Reads dynamic token expiry from ConnectFest Settings based on `token_expiry_unit`
-	(Days, Minutes, or Seconds). Falls back to token_expiry_days if unit value is <= 0.
-	"""
+def _read_expiry_seconds_for_prefix(prefix=""):
+	"""Reads unit + value for a prefix ('', 'admin_', or 'staff_') from ConnectFest Settings."""
 	try:
-		unit = (frappe.db.get_single_value("ConnectFest Settings", "token_expiry_unit") or "Days").strip().lower()
+		unit = (frappe.db.get_single_value("ConnectFest Settings", f"{prefix}token_expiry_unit") or "Days").strip().lower()
 		if unit == "seconds":
-			secs = cint(frappe.db.get_single_value("ConnectFest Settings", "token_expiry_seconds"))
+			secs = cint(frappe.db.get_single_value("ConnectFest Settings", f"{prefix}token_expiry_seconds"))
 			if secs > 0:
 				return secs
 		elif unit == "minutes":
-			mins = cint(frappe.db.get_single_value("ConnectFest Settings", "token_expiry_minutes"))
+			mins = cint(frappe.db.get_single_value("ConnectFest Settings", f"{prefix}token_expiry_minutes"))
 			if mins > 0:
 				return mins * 60
+		else:
+			days = cint(frappe.db.get_single_value("ConnectFest Settings", f"{prefix}token_expiry_days"))
+			if days > 0:
+				return days * 86400
 	except Exception:
 		pass
+	return None
+
+
+def get_token_expiry_seconds(token_scope="user"):
+	"""
+	Reads dynamic token expiry from ConnectFest Settings for 'admin', 'staff', or 'user'.
+	Falls back to user token expiry (or 30 days) if scope-specific value is unset.
+	"""
+	scope = str(token_scope or "user").strip().lower()
+	if scope == "admin":
+		val = _read_expiry_seconds_for_prefix("admin_")
+		if val:
+			return val
+	elif scope == "staff":
+		val = _read_expiry_seconds_for_prefix("staff_")
+		if val:
+			return val
+
+	user_val = _read_expiry_seconds_for_prefix("")
+	if user_val:
+		return user_val
 	return int(get_token_expiry_days() * 86400)
+
+
+def _get_request_fingerprint():
+	"""Extracts (client_ip, user_agent) from the current HTTP request if available."""
+	if not (hasattr(frappe, "request") and frappe.request):
+		return "", ""
+	ip = ""
+	ua = ""
+	try:
+		x_fwd = frappe.request.headers.get("X-Forwarded-For") if hasattr(frappe.request, "headers") else None
+		if x_fwd:
+			ip = str(x_fwd).split(",")[0].strip()
+		elif getattr(frappe.request, "remote_addr", None):
+			ip = str(frappe.request.remote_addr).strip()
+	except Exception:
+		pass
+	try:
+		raw_ua = frappe.request.headers.get("User-Agent") if hasattr(frappe.request, "headers") else None
+		if raw_ua:
+			ua = str(raw_ua).strip()[:500]
+	except Exception:
+		pass
+	return ip, ua
 
 
 def generate_auth_token(user, role_type=None, expiry_days=None):
@@ -840,17 +885,26 @@ def generate_auth_token(user, role_type=None, expiry_days=None):
 		return None
 	token = f"cftk_{secrets.token_hex(24)}"
 	if expiry_days is None or expiry_days <= 0:
-		expiry_secs = get_token_expiry_seconds()
+		if role_type == "admin" or is_admin_user(clean_user):
+			token_scope = "admin"
+		elif is_staff_user(clean_user):
+			token_scope = "staff"
+		else:
+			token_scope = "user"
+		expiry_secs = get_token_expiry_seconds(token_scope)
 	else:
 		expiry_secs = int(expiry_days * 86400)
 	now_dt = frappe.utils.now()
 
 	# 1. Redis token mapping
+	req_ip, req_ua = _get_request_fingerprint()
 	cache = frappe.cache()
 	token_data = {
 		"user": clean_user,
 		"role_type": role_type or ("Administrator" if is_admin_user(clean_user) else "Attendee"),
 		"created_at": str(now_dt),
+		"ip_address": req_ip,
+		"user_agent": req_ua,
 	}
 	try:
 		cache.setex(f"{TOKEN_CACHE_PREFIX}{token}", expiry_secs, json.dumps(token_data))
@@ -899,7 +953,7 @@ def generate_auth_token(user, role_type=None, expiry_days=None):
 			or clean_user.split("@")[0].title()
 		)
 		exp_dt = frappe.utils.add_to_date(now_dt, seconds=expiry_secs)
-		token_doc = frappe.get_doc({
+		token_doc_payload = {
 			"doctype": "ConnectFest Auth Token",
 			"token": token,
 			"user": clean_user,
@@ -908,7 +962,12 @@ def generate_auth_token(user, role_type=None, expiry_days=None):
 			"status": "Active",
 			"expires_at": exp_dt,
 			"last_active_at": now_dt,
-		})
+		}
+		if frappe.db.has_column("ConnectFest Auth Token", "ip_address"):
+			token_doc_payload["ip_address"] = req_ip
+		if frappe.db.has_column("ConnectFest Auth Token", "user_agent"):
+			token_doc_payload["user_agent"] = req_ua
+		token_doc = frappe.get_doc(token_doc_payload)
 		token_doc.flags.ignore_permissions = True
 		token_doc.insert()
 		frappe.db.commit()
@@ -1056,6 +1115,8 @@ def resolve_token_or_session(token_or_sid):
 			pass
 
 	resolved_user = None
+	stored_ip = ""
+	stored_ua = ""
 
 	# 3. Redis connectfest:token:{token}
 	try:
@@ -1066,6 +1127,8 @@ def resolve_token_or_session(token_or_sid):
 			if isinstance(tok_val, str) and tok_val.startswith("{"):
 				tok_dict = json.loads(tok_val)
 				resolved_user = tok_dict.get("user")
+				stored_ip = (tok_dict.get("ip_address") or "").strip()
+				stored_ua = (tok_dict.get("user_agent") or "").strip()
 			elif isinstance(tok_val, str):
 				resolved_user = tok_val
 	except Exception:
@@ -1105,6 +1168,31 @@ def resolve_token_or_session(token_or_sid):
 
 	if resolved_user and resolved_user != "Guest":
 		resolved_user = str(resolved_user).strip()
+
+		# Anti-Hijack Fingerprint Check (Admin & Staff only; not enforced on normal attendees):
+		# Both IP Address and User-Agent must match strictly
+		if hasattr(frappe, "request") and frappe.request and is_staff_user(resolved_user):
+			if not stored_ua and not stored_ip and hasattr(frappe, "db") and frappe.db:
+				try:
+					if frappe.db.table_exists("ConnectFest Auth Token") and frappe.db.has_column("ConnectFest Auth Token", "user_agent"):
+						fp_row = frappe.db.get_value(
+							"ConnectFest Auth Token",
+							{"token": clean_tok},
+							["ip_address", "user_agent"],
+							as_dict=True,
+						)
+						if fp_row:
+							stored_ip = (fp_row.get("ip_address") or "").strip()
+							stored_ua = (fp_row.get("user_agent") or "").strip()
+				except Exception:
+					pass
+
+			cur_ip, cur_ua = _get_request_fingerprint()
+			ua_mismatch = bool(stored_ua and cur_ua != stored_ua)
+			ip_mismatch = bool(stored_ip and cur_ip != stored_ip)
+			if ua_mismatch or ip_mismatch:
+				revoke_auth_token(token_or_sid=clean_tok)
+				return None
 		# Verify user exists and is not disabled
 		if hasattr(frappe, "db") and frappe.db and frappe.db.exists("User", resolved_user):
 			enabled = cint(frappe.db.get_value("User", resolved_user, "enabled"))

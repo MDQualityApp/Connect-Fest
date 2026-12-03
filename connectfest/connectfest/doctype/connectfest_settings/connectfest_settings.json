@@ -182,6 +182,70 @@
    "label": "Auth Token Expiry (Seconds)"
   },
   {
+   "default": "Days",
+   "description": "Select the unit for Admin Login token expiry (Days, Minutes, or Seconds).",
+   "fieldname": "admin_token_expiry_unit",
+   "fieldtype": "Select",
+   "label": "Admin Token Expiry Unit",
+   "options": "Days\nMinutes\nSeconds"
+  },
+  {
+   "default": "30",
+   "depends_on": "eval:!doc.admin_token_expiry_unit || doc.admin_token_expiry_unit=='Days'",
+   "description": "Admin Login token expiry duration in days (e.g. 30 for 30 days, 1 for 1 day).",
+   "fieldname": "admin_token_expiry_days",
+   "fieldtype": "Int",
+   "label": "Admin Token Expiry (Days)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.admin_token_expiry_unit=='Minutes'",
+   "description": "Admin Login token expiry duration in minutes.",
+   "fieldname": "admin_token_expiry_minutes",
+   "fieldtype": "Int",
+   "label": "Admin Token Expiry (Minutes)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.admin_token_expiry_unit=='Seconds'",
+   "description": "Admin Login token expiry duration in seconds.",
+   "fieldname": "admin_token_expiry_seconds",
+   "fieldtype": "Int",
+   "label": "Admin Token Expiry (Seconds)"
+  },
+  {
+   "default": "Days",
+   "description": "Select the unit for Staff Login (Sub-Admin / Scanner) token expiry (Days, Minutes, or Seconds).",
+   "fieldname": "staff_token_expiry_unit",
+   "fieldtype": "Select",
+   "label": "Staff Token Expiry Unit",
+   "options": "Days\nMinutes\nSeconds"
+  },
+  {
+   "default": "30",
+   "depends_on": "eval:!doc.staff_token_expiry_unit || doc.staff_token_expiry_unit=='Days'",
+   "description": "Staff Login token expiry duration in days (e.g. 30 for 30 days, 7 for 7 days).",
+   "fieldname": "staff_token_expiry_days",
+   "fieldtype": "Int",
+   "label": "Staff Token Expiry (Days)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.staff_token_expiry_unit=='Minutes'",
+   "description": "Staff Login token expiry duration in minutes.",
+   "fieldname": "staff_token_expiry_minutes",
+   "fieldtype": "Int",
+   "label": "Staff Token Expiry (Minutes)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.staff_token_expiry_unit=='Seconds'",
+   "description": "Staff Login token expiry duration in seconds.",
+   "fieldname": "staff_token_expiry_seconds",
+   "fieldtype": "Int",
+   "label": "Staff Token Expiry (Seconds)"
+  },
+  {
    "fieldname": "wati_section",
    "fieldtype": "Section Break",
    "label": "WhatsApp (WATI) Configuration"

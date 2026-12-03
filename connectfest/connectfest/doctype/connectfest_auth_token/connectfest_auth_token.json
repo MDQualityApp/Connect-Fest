@@ -14,7 +14,9 @@
   "status",
   "expires_at",
   "logged_out_at",
-  "last_active_at"
+  "last_active_at",
+  "ip_address",
+  "user_agent"
  ],
  "fields": [
   {
@@ -73,6 +75,17 @@
    "fieldname": "last_active_at",
    "fieldtype": "Datetime",
    "label": "Last Active At"
+  },
+  {
+   "fieldname": "ip_address",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "IP Address"
+  },
+  {
+   "fieldname": "user_agent",
+   "fieldtype": "Small Text",
+   "label": "User-Agent"
   }
  ],
  "index_web_pages_for_search": 0,
