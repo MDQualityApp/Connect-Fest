@@ -31,7 +31,10 @@ ALLOWED_EVENT_FIELDS = {
 
 ALLOWED_OTP_FIELDS = {
 	"otp_expiry_seconds": lambda v: max(10, cint(v)),
+	"token_expiry_unit": lambda v: cstr(v).strip().capitalize() if cstr(v).strip().capitalize() in ("Days", "Minutes", "Seconds") else "Days",
 	"token_expiry_days": lambda v: max(1, cint(v)),
+	"token_expiry_minutes": lambda v: max(0, cint(v)),
+	"token_expiry_seconds": lambda v: max(0, cint(v)),
 }
 
 # Explicitly disallowed / excluded fields
@@ -68,7 +71,10 @@ def _get_clean_settings_data(settings_doc):
 	}
 	otp_data = {
 		"otp_expiry_seconds": cint(settings_doc.get("otp_expiry_seconds") or 120),
+		"token_expiry_unit": cstr(settings_doc.get("token_expiry_unit") or "Days"),
 		"token_expiry_days": cint(settings_doc.get("token_expiry_days") or 30),
+		"token_expiry_minutes": cint(settings_doc.get("token_expiry_minutes") or 0),
+		"token_expiry_seconds": cint(settings_doc.get("token_expiry_seconds") or 0),
 	}
 
 	return {

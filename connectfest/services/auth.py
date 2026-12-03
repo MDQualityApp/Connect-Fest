@@ -802,11 +802,31 @@ def get_token_expiry_days():
 		return 30
 
 
+def get_token_expiry_seconds():
+	"""
+	Reads dynamic token expiry from ConnectFest Settings based on `token_expiry_unit`
+	(Days, Minutes, or Seconds). Falls back to token_expiry_days if unit value is <= 0.
+	"""
+	try:
+		unit = (frappe.db.get_single_value("ConnectFest Settings", "token_expiry_unit") or "Days").strip().lower()
+		if unit == "seconds":
+			secs = cint(frappe.db.get_single_value("ConnectFest Settings", "token_expiry_seconds"))
+			if secs > 0:
+				return secs
+		elif unit == "minutes":
+			mins = cint(frappe.db.get_single_value("ConnectFest Settings", "token_expiry_minutes"))
+			if mins > 0:
+				return mins * 60
+	except Exception:
+		pass
+	return int(get_token_expiry_days() * 86400)
+
+
 def generate_auth_token(user, role_type=None, expiry_days=None):
 	"""
 	Generates a cryptographically secure, high-entropy, subdomain-safe auth token.
 	Format: cftk_<random_hex_24> (53 chars, URL-safe, unguessable).
-	Reads dynamic expiry days from ConnectFest Settings if not explicitly passed.
+	Reads dynamic expiry (seconds/minutes/days) from ConnectFest Settings if not explicitly passed.
 	Stores token in:
 	1. Redis: connectfest:token:{token} -> {"user": user, "role_type": role_type, "created_at": ...}
 	2. Redis Frappe session cache: frappe.cache().hset("session", token, ...)
@@ -820,8 +840,9 @@ def generate_auth_token(user, role_type=None, expiry_days=None):
 		return None
 	token = f"cftk_{secrets.token_hex(24)}"
 	if expiry_days is None or expiry_days <= 0:
-		expiry_days = get_token_expiry_days()
-	expiry_secs = int(expiry_days * 86400)
+		expiry_secs = get_token_expiry_seconds()
+	else:
+		expiry_secs = int(expiry_days * 86400)
 	now_dt = frappe.utils.now()
 
 	# 1. Redis token mapping
@@ -864,7 +885,7 @@ def generate_auth_token(user, role_type=None, expiry_days=None):
 	if role_type == "admin" or is_admin_user(clean_user):
 		try:
 			cache.setex(f"connectfest:admin_session_sid:{token}", expiry_secs, clean_user)
-			cache.setex("connectfest:active_admin_session", 28800, clean_user)
+			cache.setex("connectfest:active_admin_session", min(28800, expiry_secs), clean_user)
 		except Exception:
 			pass
 

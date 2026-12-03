@@ -150,11 +150,36 @@
    "label": "Email Verified Registration Window (Minutes)"
   },
   {
+   "default": "Days",
+   "description": "Select the unit for Auth Token Expiry (Days, Minutes, or Seconds).",
+   "fieldname": "token_expiry_unit",
+   "fieldtype": "Select",
+   "label": "Auth Token Expiry Unit",
+   "options": "Days\nMinutes\nSeconds"
+  },
+  {
    "default": "30",
+   "depends_on": "eval:!doc.token_expiry_unit || doc.token_expiry_unit=='Days'",
    "description": "Authentication token expiry duration in days (e.g. 30 for 30 days, 7 for 7 days). Defaults to 30 days.",
    "fieldname": "token_expiry_days",
    "fieldtype": "Int",
    "label": "Auth Token Expiry (Days)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.token_expiry_unit=='Minutes'",
+   "description": "Auth token expiry duration in minutes (e.g. 1 for 1 minute, 15 for 15 minutes).",
+   "fieldname": "token_expiry_minutes",
+   "fieldtype": "Int",
+   "label": "Auth Token Expiry (Minutes)"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.token_expiry_unit=='Seconds'",
+   "description": "Auth token expiry duration in seconds (e.g. 30 for 30 seconds, 60 for 1 minute).",
+   "fieldname": "token_expiry_seconds",
+   "fieldtype": "Int",
+   "label": "Auth Token Expiry (Seconds)"
   },
   {
    "fieldname": "wati_section",
