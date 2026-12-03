@@ -1191,6 +1191,19 @@ def resolve_token_or_session(token_or_sid):
 			ua_mismatch = bool(stored_ua and cur_ua != stored_ua)
 			ip_mismatch = bool(stored_ip and cur_ip != stored_ip)
 			if ua_mismatch or ip_mismatch:
+				try:
+					if hasattr(frappe, "db") and frappe.db and frappe.db.table_exists("ConnectFest Auth Token"):
+						upd = {}
+						if frappe.db.has_column("ConnectFest Auth Token", "hijack_ip"):
+							upd["hijack_ip"] = cur_ip
+						if frappe.db.has_column("ConnectFest Auth Token", "hijack_user_agent"):
+							upd["hijack_user_agent"] = cur_ua
+						if frappe.db.has_column("ConnectFest Auth Token", "hijack_detected_at"):
+							upd["hijack_detected_at"] = frappe.utils.now()
+						if upd:
+							frappe.db.set_value("ConnectFest Auth Token", {"token": clean_tok}, upd)
+				except Exception:
+					pass
 				revoke_auth_token(token_or_sid=clean_tok)
 				return None
 		# Verify user exists and is not disabled

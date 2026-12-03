@@ -16,7 +16,10 @@
   "logged_out_at",
   "last_active_at",
   "ip_address",
-  "user_agent"
+  "user_agent",
+  "hijack_ip",
+  "hijack_user_agent",
+  "hijack_detected_at"
  ],
  "fields": [
   {
@@ -86,6 +89,22 @@
    "fieldname": "user_agent",
    "fieldtype": "Small Text",
    "label": "User-Agent"
+  },
+  {
+   "fieldname": "hijack_ip",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Hijack / Blocked IP"
+  },
+  {
+   "fieldname": "hijack_user_agent",
+   "fieldtype": "Small Text",
+   "label": "Hijack User-Agent"
+  },
+  {
+   "fieldname": "hijack_detected_at",
+   "fieldtype": "Datetime",
+   "label": "Hijack Detected At"
   }
  ],
  "index_web_pages_for_search": 0,
