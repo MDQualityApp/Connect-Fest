@@ -1,7 +1,7 @@
 import re
 import frappe
 from frappe.utils import cint, flt
-from connectfest.services.common import extract_request_data, parse_boolean, safe_str
+from connectfest.services.common import extract_request_data, format_full_url, parse_boolean, safe_str
 
 
 def normalize_phone_number(raw_phone):
