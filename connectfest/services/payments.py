@@ -1466,11 +1466,11 @@ def admin_confirm_payment(**kwargs):
 	raw_stall = data.get("stall_number") or data.get("stall_numbers") or data.get("stall_no") or data.get("stalls") or kwargs.get("stall_number") or kwargs.get("stall_numbers")
 	stall_list = parse_stall_numbers(raw_stall)
 	if parse_boolean(data.get("unblock", 0)) or safe_str(data.get("action")).lower() == "unblock" or safe_str(data.get("booking_type")).lower() == "unblock":
-		from connectfest.services.stalls import admin_toggle_stall_block
+		from connectfest.services.stalls import toggle_stall_block
 		if not stall_list:
 			frappe.local.response["http_status_code"] = 400
 			return {"status": "error", "message": "Stall Number (stall_number) is mandatory to unblock."}
-		results = [admin_toggle_stall_block(stall_number=st, action="unblock") for st in stall_list]
+		results = [toggle_stall_block(stall_number=st, action="unblock") for st in stall_list]
 		return results[0] if len(results) == 1 else {"status": "success", "action": "unblocked", "results": results}
 
 	if len(stall_list) > 1:
