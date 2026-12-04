@@ -162,7 +162,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Payment Mode",
-   "options": "\nOnline\nCash\nCheque\nBank Transfer"
+   "options": "\nOnline\nCash\nCheque\nBank Transfer\nBlock"
   },
   {
    "fieldname": "column_break_booking",

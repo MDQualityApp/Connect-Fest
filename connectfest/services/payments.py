@@ -1465,18 +1465,57 @@ def admin_confirm_payment(**kwargs):
 	source_of_info = raw_source if raw_source in valid_sources else "Other"
 	raw_stall = data.get("stall_number") or data.get("stall_numbers") or data.get("stall_no") or data.get("stalls") or kwargs.get("stall_number") or kwargs.get("stall_numbers")
 	stall_list = parse_stall_numbers(raw_stall)
+	if parse_boolean(data.get("unblock", 0)) or safe_str(data.get("action")).lower() == "unblock" or safe_str(data.get("booking_type")).lower() == "unblock":
+		from connectfest.services.stalls import admin_toggle_stall_block
+		if not stall_list:
+			frappe.local.response["http_status_code"] = 400
+			return {"status": "error", "message": "Stall Number (stall_number) is mandatory to unblock."}
+		results = [admin_toggle_stall_block(stall_number=st, action="unblock") for st in stall_list]
+		return results[0] if len(results) == 1 else {"status": "success", "action": "unblocked", "results": results}
+
 	if len(stall_list) > 1:
 		from connectfest.services.stalls import admin_book_stall
-		return admin_book_stall(**kwargs)
+		if (
+			"payment_mode" not in kwargs
+			and not data.get("payment_mode")
+			and not parse_boolean(data.get("block", 0))
+			and not data.get("booking_type")
+			and not data.get("action")
+			and not parse_boolean(data.get("create_order", 0))
+		):
+			kwargs["payment_mode"] = "Cash"
+		frappe.flags._in_admin_confirm_payment = True
+		try:
+			return admin_book_stall(**kwargs)
+		finally:
+			frappe.flags._in_admin_confirm_payment = False
 	stall_num = stall_list[0] if stall_list else ""
-	raw_pay_mode = safe_str(data.get("payment_mode"), "Cash")
-	receipt_no = safe_str(data.get("receipt_no") or data.get("reference_id") or data.get("transaction_id"))
-	rzp_payment_id = safe_str(data.get("razorpay_payment_id") or data.get("payment_id"))
 	action = safe_str(data.get("action")).lower()
 	create_order = parse_boolean(data.get("create_order", 0)) or action == "create_order"
+	is_block = (
+		parse_boolean(data.get("block", 0))
+		or safe_str(data.get("payment_mode")).lower() == "block"
+		or action == "block"
+		or safe_str(data.get("booking_type")).lower() == "block"
+	)
+	raw_pay_mode = safe_str(data.get("payment_mode"))
+	utr_number = safe_str(data.get("utr_number") or data.get("utr"))
+	receipt_no = safe_str(data.get("receipt_no") or data.get("reference_id") or data.get("transaction_id") or utr_number)
+	rzp_payment_id = safe_str(data.get("razorpay_payment_id") or data.get("payment_id"))
+	if not utr_number:
+		utr_number = rzp_payment_id or receipt_no
+	raw_image = safe_str(data.get("image") or data.get("payment_image") or data.get("screenshot") or data.get("proof_image"))
+	saved_image = ""
+	if raw_image or (getattr(frappe, "request", None) and getattr(frappe.request, "files", None)):
+		from connectfest.services.common import save_image_from_base64_or_url
+		saved_image = save_image_from_base64_or_url(raw_image, file_name_prefix=f"cnr_{mobile_no[-4:] if len(mobile_no)>=4 else 'stall'}")
 	remarks = safe_str(data.get("remarks") or data.get("notes"))
 
-	if raw_pay_mode.lower() in ("cash", "offline"):
+	if is_block:
+		payment_mode = "Block"
+	elif not raw_pay_mode:
+		payment_mode = "Online" if create_order else "Cash"
+	elif raw_pay_mode.lower() in ("cash", "offline"):
 		payment_mode = "Cash"
 	elif raw_pay_mode.lower() in ("online", "razorpay", "upi", "card"):
 		payment_mode = "Online"
@@ -1565,6 +1604,34 @@ def admin_confirm_payment(**kwargs):
 					"booked_by_email": stall_doc.booked_by_email,
 					"booked_by_mobile": stall_doc.booked_by_mobile,
 					"payment_mode": getattr(stall_doc, "payment_mode", None) or "Paid",
+				}
+			}
+
+	# Early Check 1B: If stall is already Blocked against a user, prevent blocking/booking by another user
+	if stall_doc.status == "Blocked" and not force:
+		blocked_mob = (getattr(stall_doc, "booked_by_mobile", None) or "").strip()
+		blocked_email = (getattr(stall_doc, "booked_by_email", None) or "").strip().lower()
+		blocked_reg = (getattr(stall_doc, "booked_by_registration", None) or "").strip()
+		is_same_blocked_user = bool(
+			(reg_id and blocked_reg and reg_id == blocked_reg)
+			or (mobile_no and blocked_mob and mobile_no.strip() == blocked_mob)
+			or (email and blocked_email and email.strip().lower() == blocked_email)
+		)
+		if is_block or not is_same_blocked_user:
+			frappe.local.response["http_status_code"] = 409
+			return {
+				"status": "error",
+				"error_type": "already_blocked",
+				"message": f"Stall '{chosen_stall}' is already blocked for {stall_doc.booked_by_name or blocked_mob or blocked_email or 'another user'}.",
+				"details": {
+					"stall_number": chosen_stall,
+					"status": "Blocked",
+					"blocked_reason": getattr(stall_doc, "blocked_reason", None) or "",
+					"booked_by_registration": blocked_reg,
+					"booked_by_name": stall_doc.booked_by_name,
+					"booked_by_company": stall_doc.booked_by_company,
+					"booked_by_email": blocked_email,
+					"booked_by_mobile": blocked_mob,
 				}
 			}
 
@@ -1741,7 +1808,20 @@ def admin_confirm_payment(**kwargs):
 		clean_name = full_name
 		clean_comp = company_name
 
-		# Check if User exists by mobile or email
+		# 3A. Prioritize ConnectFest CNR Member details if present for mobile_no or email
+		from connectfest.services.stalls import _find_cnr_member_details
+		cnr_info = _find_cnr_member_details(clean_mob, clean_email)
+		if cnr_info:
+			clean_name = full_name or cnr_info.get("full_name") or ""
+			clean_email = email or cnr_info.get("email") or ""
+			clean_mob = mobile_no or cnr_info.get("mobile_no") or ""
+			clean_comp = company_name or cnr_info.get("company_name") or clean_name
+			industry = industry or cnr_info.get("industry") or ""
+			chapter_name = chapter_name or cnr_info.get("chapter_name") or "Connect Chapter"
+			region_name = region_name or "Chennai"
+			is_bni_member = True
+
+		# 3B. Check if User exists by mobile or email (fallback if not in CNR Member)
 		found_user = None
 		if clean_mob:
 			found_user = frappe.db.get_value("User", {"mobile_no": clean_mob}, ["name", "email", "full_name"], as_dict=True) or frappe.db.get_value("User", {"phone": clean_mob}, ["name", "email", "full_name"], as_dict=True)
@@ -1762,7 +1842,7 @@ def admin_confirm_payment(**kwargs):
 					}
 				}
 
-		# If caller is doing existing user payment, but user is not registered at all:
+		# If caller is doing existing user payment, but user is not registered in User or CNR Member at all:
 		if not is_new_registration and not found_user and not clean_name:
 			frappe.local.response["http_status_code"] = 404
 			return {
@@ -1781,11 +1861,6 @@ def admin_confirm_payment(**kwargs):
 
 		from connectfest.services.common import generate_stall_id
 		new_reg_id = generate_stall_id(frappe.cache())
-
-		if stall_doc.is_blocked_by_admin or stall_doc.status == "Blocked":
-			stall_doc.is_blocked_by_admin = 0
-			stall_doc.blocked_reason = None
-			stall_doc.save(ignore_permissions=True)
 
 		reg_doc = frappe.get_doc({
 			"doctype": "ConnectFest Registration",
@@ -1830,7 +1905,7 @@ def admin_confirm_payment(**kwargs):
 	final_amount = dynamic_prices.get(tier, stall_doc.price)
 
 	# If Online payment: Admin booking also places the stall on a strict 10-minute HOLD!
-	if payment_mode == "Online" and (create_order or (not rzp_payment_id and not receipt_no)):
+	if not is_block and payment_mode == "Online" and (create_order or (not rzp_payment_id and not receipt_no)):
 		from connectfest.services.payments import create_razorpay_order
 		order_res = create_razorpay_order(
 			registration_id=actual_reg_id,
@@ -1888,6 +1963,22 @@ def admin_confirm_payment(**kwargs):
 				"is_blocked_by_admin": 0,
 				"blocked_reason": None,
 			}, update_modified=True)
+
+			from connectfest.services.stalls import _update_cnr_member_booking, invalidate_stalls_cache
+			cnr_member_id = _update_cnr_member_booking(
+				mobile_no=reg_doc.mobile_no,
+				email=reg_doc.email,
+				full_name=reg_doc.full_name,
+				company_name=reg_doc.company_name,
+				industry=getattr(reg_doc, "industry", "") or industry,
+				chapter_name=getattr(reg_doc, "chapter_name", "") or chapter_name,
+				stall_list=[chosen_stall],
+				utr_number=utr_number,
+				image=saved_image,
+				remarks=remarks,
+				is_bni_member=bool(getattr(reg_doc, "is_bni_member", 0) or is_bni_member),
+				allow_merge=(allow_new or allow_existing),
+			)
 			frappe.db.commit()
 
 
@@ -1905,7 +1996,6 @@ def admin_confirm_payment(**kwargs):
 			except Exception:
 				pass
 
-			from connectfest.services.stalls import invalidate_stalls_cache
 			invalidate_stalls_cache()
 
 			return {
@@ -1921,12 +2011,102 @@ def admin_confirm_payment(**kwargs):
 				"hold_token": hold_token,
 				"hold_expires_at": str(hold_expires_at),
 				"expires_in_seconds": 600,
+				"utr_number": utr_number,
+				"image": saved_image,
+				"remarks": remarks,
+				"cnr_member_updated": cnr_member_id,
 				"order": order_res.get("order"),
 				"customer": order_res.get("customer"),
 			}
 		else:
 			return order_res
 
+
+	if is_block:
+		block_ref = utr_number or receipt_no or f"BLOCK-{actual_reg_id}"
+		reg_doc.stall_number = chosen_stall
+		reg_doc.stall_category = tier
+		reg_doc.amount = final_amount
+		reg_doc.payment_status = "Pending"
+		reg_doc.payment_mode = "Block"
+		reg_doc.status = "Registered"
+		reg_doc.razorpay_payment_id = block_ref
+		reg_doc.razorpay_order_id = remarks or f"admin_block_{actual_reg_id}"
+		reg_doc.razorpay_signature = "admin_blocked"
+		reg_doc.save(ignore_permissions=True)
+
+		stall_doc.reload()
+		stall_doc.status = "Blocked"
+		if hasattr(stall_doc, "payment_mode") or frappe.db.has_column("ConnectFest Stall", "payment_mode"):
+			stall_doc.payment_mode = "Block"
+		stall_doc.booked_by_registration = actual_reg_id
+		stall_doc.booked_by_name = reg_doc.full_name
+		stall_doc.booked_by_company = reg_doc.company_name
+		stall_doc.booked_by_email = reg_doc.email
+		stall_doc.booked_by_mobile = reg_doc.mobile_no
+		stall_doc.hold_token = ""
+		stall_doc.hold_expires_at = None
+		stall_doc.is_blocked_by_admin = 1
+		stall_doc.blocked_reason = remarks or f"Blocked by Admin for {reg_doc.full_name} ({reg_doc.company_name})"
+		stall_doc.save(ignore_permissions=True)
+
+		from connectfest.services.stalls import _update_cnr_member_booking, invalidate_stalls_cache
+		cnr_member_id = _update_cnr_member_booking(
+			mobile_no=reg_doc.mobile_no,
+			email=reg_doc.email,
+			full_name=reg_doc.full_name,
+			company_name=reg_doc.company_name,
+			industry=getattr(reg_doc, "industry", "") or industry,
+			chapter_name=getattr(reg_doc, "chapter_name", "") or chapter_name,
+			stall_list=[chosen_stall],
+			utr_number=utr_number,
+			image=saved_image,
+			remarks=remarks,
+			is_bni_member=bool(getattr(reg_doc, "is_bni_member", 0) or is_bni_member),
+			allow_merge=(allow_new or allow_existing),
+		)
+
+		frappe.db.commit()
+		invalidate_stalls_cache()
+
+		try:
+			cache = frappe.cache()
+			cache.delete(cache.make_key(f"{STALL_LOCK_PREFIX}{chosen_stall}"))
+			cache.delete(cache.make_key(f"connectfest:stall_lock:{chosen_stall}"))
+		except Exception:
+			pass
+
+		try:
+			from connectfest.services.realtime import broadcast_stall_update
+			broadcast_stall_update(chosen_stall, "Blocked", {
+				"booked_by_registration": actual_reg_id,
+				"booked_by_name": reg_doc.full_name,
+				"booked_by_company": reg_doc.company_name,
+				"payment_mode": "Block",
+			})
+		except Exception:
+			pass
+
+		return {
+			"status": "success",
+			"action": "blocked",
+			"message": f"Stall {chosen_stall} blocked successfully for {reg_doc.full_name}.",
+			"registration_id": actual_reg_id,
+			"exhibitor_name": reg_doc.full_name,
+			"company_name": reg_doc.company_name,
+			"email": reg_doc.email,
+			"mobile_no": reg_doc.mobile_no,
+			"stall_number": chosen_stall,
+			"stall_category": tier,
+			"amount": final_amount,
+			"payment_mode": "Block",
+			"payment_status": "Pending",
+			"booking_status": "Blocked",
+			"utr_number": utr_number,
+			"image": saved_image,
+			"remarks": remarks,
+			"cnr_member_updated": cnr_member_id,
+		}
 
 	now_str = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
 	ref_id = rzp_payment_id or receipt_no or f"{payment_mode.upper()}-ADMIN-{now_datetime().strftime('%y%m%d%H%M%S')}"
@@ -1970,8 +2150,23 @@ def admin_confirm_payment(**kwargs):
 	stall_doc.blocked_reason = None
 	stall_doc.save(ignore_permissions=True)
 
+	from connectfest.services.stalls import _update_cnr_member_booking, invalidate_stalls_cache
+	cnr_member_id = _update_cnr_member_booking(
+		mobile_no=reg_doc.mobile_no,
+		email=reg_doc.email,
+		full_name=reg_doc.full_name,
+		company_name=reg_doc.company_name,
+		industry=getattr(reg_doc, "industry", "") or industry,
+		chapter_name=getattr(reg_doc, "chapter_name", "") or chapter_name,
+		stall_list=[chosen_stall],
+		utr_number=utr_number,
+		image=saved_image,
+		remarks=remarks,
+		is_bni_member=bool(getattr(reg_doc, "is_bni_member", 0) or is_bni_member),
+		allow_merge=(allow_new or allow_existing),
+	)
+
 	frappe.db.commit()
-	from connectfest.services.stalls import invalidate_stalls_cache
 	invalidate_stalls_cache()
 
 	# Clear Redis locks
@@ -2029,6 +2224,10 @@ def admin_confirm_payment(**kwargs):
 		"receipt_reference": ref_id,
 		"payment_date": now_str,
 		"pass_code": reg_doc.pass_code,
+		"utr_number": utr_number,
+		"image": saved_image,
+		"remarks": remarks,
+		"cnr_member_updated": cnr_member_id,
 	}
 	return res_adm
 

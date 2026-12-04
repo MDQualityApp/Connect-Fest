@@ -1025,7 +1025,31 @@ def toggle_stall_block(stall_number=None, action=None, reason=None, force=0, **k
 			"is_blocked_by_admin": 0,
 			"status": "Available",
 			"blocked_reason": "",
+			"booked_by_registration": None,
+			"booked_by_name": None,
+			"booked_by_company": None,
+			"booked_by_email": None,
+			"booked_by_mobile": None,
+			"payment_mode": None,
+			"hold_token": None,
+			"hold_expires_at": None,
 		}
+		# Remove any Block-only registration and strip stall_num from CNR Member if present
+		blocked_reg_id = getattr(stall, "booked_by_registration", None)
+		blocked_mob = getattr(stall, "booked_by_mobile", None)
+		blocked_em = getattr(stall, "booked_by_email", None)
+		if blocked_reg_id and frappe.db.exists("ConnectFest Registration", blocked_reg_id):
+			reg_pm = frappe.db.get_value("ConnectFest Registration", blocked_reg_id, "payment_mode")
+			if str(reg_pm or "").lower() == "block":
+				frappe.delete_doc("ConnectFest Registration", blocked_reg_id, ignore_permissions=True, force=True)
+		cnr_info = _find_cnr_member_details(blocked_mob, blocked_em)
+		if cnr_info and cnr_info.get("name"):
+			cnr_doc = frappe.get_doc("ConnectFest CNR Member", cnr_info["name"])
+			if cnr_doc.get("stall_number"):
+				remaining = [s.strip() for s in str(cnr_doc.stall_number).split(",") if s.strip() and s.strip() != stall_num]
+				cnr_doc.stall_number = ", ".join(remaining)
+				cnr_doc.flags.ignore_permissions = True
+				cnr_doc.save()
 
 	frappe.db.set_value("ConnectFest Stall", stall_num, update_values, update_modified=True)
 	frappe.db.commit()
@@ -1552,6 +1576,21 @@ def admin_bulk_create_stalls(**kwargs):
 		doc.insert()
 		created.append(s_num)
 
+	cnr_member_id = _update_cnr_member_booking(
+		mobile_no=mobile_no,
+		email=email,
+		full_name=full_name,
+		company_name=company_name,
+		industry=industry,
+		chapter_name=chapter_name,
+		stall_list=stall_list,
+		utr_number=utr_number,
+		image=saved_image,
+		remarks=remarks,
+		is_bni_member=is_bni_member,
+		allow_merge=(allow_new or allow_existing),
+	)
+
 	frappe.db.commit()
 	invalidate_stalls_cache()
 
@@ -1634,6 +1673,21 @@ def admin_create_stall(stall_number=None, tier=None, dimensions=None, price=None
 	})
 	doc.flags.ignore_permissions = True
 	doc.insert()
+	cnr_member_id = _update_cnr_member_booking(
+		mobile_no=mobile_no,
+		email=email,
+		full_name=full_name,
+		company_name=company_name,
+		industry=industry,
+		chapter_name=chapter_name,
+		stall_list=stall_list,
+		utr_number=utr_number,
+		image=saved_image,
+		remarks=remarks,
+		is_bni_member=is_bni_member,
+		allow_merge=(allow_new or allow_existing),
+	)
+
 	frappe.db.commit()
 	invalidate_stalls_cache()
 
@@ -1708,6 +1762,21 @@ def admin_update_stall(stall_number=None, **kwargs):
 		stall.crn = 1 if (parse_boolean(raw_crn) or str(raw_crn).strip().lower() in ("1", "true", "yes", "on", "crn")) else 0
 
 	stall.save(ignore_permissions=True)
+	cnr_member_id = _update_cnr_member_booking(
+		mobile_no=mobile_no,
+		email=email,
+		full_name=full_name,
+		company_name=company_name,
+		industry=industry,
+		chapter_name=chapter_name,
+		stall_list=stall_list,
+		utr_number=utr_number,
+		image=saved_image,
+		remarks=remarks,
+		is_bni_member=is_bni_member,
+		allow_merge=(allow_new or allow_existing),
+	)
+
 	frappe.db.commit()
 	invalidate_stalls_cache()
 
@@ -1778,6 +1847,21 @@ def admin_update_stall_crn(stall_number=None, crn=None, stall_numbers=None, **kw
 			"status": "error",
 			"message": "; ".join(errors),
 		}
+
+	cnr_member_id = _update_cnr_member_booking(
+		mobile_no=mobile_no,
+		email=email,
+		full_name=full_name,
+		company_name=company_name,
+		industry=industry,
+		chapter_name=chapter_name,
+		stall_list=stall_list,
+		utr_number=utr_number,
+		image=saved_image,
+		remarks=remarks,
+		is_bni_member=is_bni_member,
+		allow_merge=(allow_new or allow_existing),
+	)
 
 	frappe.db.commit()
 	invalidate_stalls_cache()
@@ -1869,6 +1953,21 @@ def admin_delete_stall(stall_number=None, **kwargs):
 
 		frappe.db.delete("ConnectFest Stall", {"name": s_num})
 		deleted.append(s_num)
+
+	cnr_member_id = _update_cnr_member_booking(
+		mobile_no=mobile_no,
+		email=email,
+		full_name=full_name,
+		company_name=company_name,
+		industry=industry,
+		chapter_name=chapter_name,
+		stall_list=stall_list,
+		utr_number=utr_number,
+		image=saved_image,
+		remarks=remarks,
+		is_bni_member=is_bni_member,
+		allow_merge=(allow_new or allow_existing),
+	)
 
 	frappe.db.commit()
 	invalidate_stalls_cache()
@@ -2376,13 +2475,129 @@ def admin_clear_all_bookings(**kwargs):
 	}
 
 
+def _find_cnr_member_details(mobile_no="", email=""):
+	"""Look up a member in ConnectFest CNR Member by mobile_no or email and return normalized details."""
+	raw_mob = (mobile_no or "").strip()
+	clean_mob = "".join(filter(str.isdigit, raw_mob))
+	if len(clean_mob) > 10:
+		clean_mob = clean_mob[-10:]
+	email_norm = (email or "").strip().lower()
+
+	member_name = None
+	for candidate in (clean_mob, raw_mob):
+		if candidate and frappe.db.exists("ConnectFest CNR Member", candidate):
+			member_name = candidate
+			break
+	if not member_name and clean_mob:
+		member_name = frappe.db.get_value("ConnectFest CNR Member", {"mobile_no": clean_mob}, "name")
+	if not member_name and email_norm:
+		row = frappe.db.sql(
+			"SELECT name FROM `tabConnectFest CNR Member` WHERE LOWER(TRIM(email)) = %(em)s LIMIT 1",
+			{"em": email_norm},
+			as_dict=True,
+		)
+		if row:
+			member_name = row[0]["name"]
+
+	if not member_name:
+		return None
+
+	doc = frappe.get_doc("ConnectFest CNR Member", member_name)
+	derived_name = (
+		(doc.get("member_name") or "").strip()
+		or f"{(doc.get('first_name') or '').strip()} {(doc.get('last_name') or '').strip()}".strip()
+	)
+	return {
+		"name": doc.name,
+		"full_name": derived_name,
+		"email": (doc.get("email") or "").strip().lower(),
+		"mobile_no": (doc.get("mobile_no") or "").strip(),
+		"company_name": (doc.get("company_name") or "").strip(),
+		"industry": (doc.get("industry") or "").strip(),
+		"chapter_name": (doc.get("chapter_name") or "").strip(),
+		"is_bni_member": 1,
+	}
+
+
+def _update_cnr_member_booking(
+	mobile_no, email, full_name, company_name, industry, chapter_name,
+	stall_list, utr_number="", image="", remarks="", is_bni_member=False, allow_merge=False
+):
+	"""Update existing ConnectFest CNR Member (or create if BNI member) with stall, UTR, image, and remarks."""
+	clean_mob = "".join(filter(str.isdigit, str(mobile_no or "")))
+	if len(clean_mob) > 10:
+		clean_mob = clean_mob[-10:]
+	email_norm = (email or "").strip().lower()
+
+	member_name = None
+	for candidate in (clean_mob, (mobile_no or "").strip()):
+		if candidate and frappe.db.exists("ConnectFest CNR Member", candidate):
+			member_name = candidate
+			break
+	if not member_name and clean_mob:
+		member_name = frappe.db.get_value("ConnectFest CNR Member", {"mobile_no": clean_mob}, "name")
+	if not member_name and email_norm:
+		row = frappe.db.sql(
+			"SELECT name FROM `tabConnectFest CNR Member` WHERE LOWER(TRIM(email)) = %(em)s LIMIT 1",
+			{"em": email_norm},
+			as_dict=True,
+		)
+		if row:
+			member_name = row[0]["name"]
+
+	new_stalls_str = ", ".join(stall_list)
+	if member_name:
+		doc = frappe.get_doc("ConnectFest CNR Member", member_name)
+		if allow_merge and doc.get("stall_number"):
+			existing_list = [s.strip() for s in str(doc.stall_number).split(",") if s.strip()]
+			for st in stall_list:
+				if st not in existing_list:
+					existing_list.append(st)
+			doc.stall_number = ", ".join(existing_list)
+		else:
+			doc.stall_number = new_stalls_str
+		if utr_number:
+			doc.utr_number = utr_number
+		if image:
+			doc.image = image
+		if remarks:
+			doc.remarks = remarks
+		doc.flags.ignore_permissions = True
+		doc.save()
+		return doc.name
+
+	if is_bni_member and clean_mob:
+		name_parts = (full_name or "").strip().split(None, 1)
+		doc = frappe.get_doc({
+			"doctype": "ConnectFest CNR Member",
+			"first_name": name_parts[0] if name_parts else "",
+			"last_name": name_parts[1] if len(name_parts) > 1 else "",
+			"member_name": full_name,
+			"email": email_norm,
+			"mobile_no": clean_mob,
+			"company_name": company_name,
+			"industry": industry,
+			"chapter_name": chapter_name,
+			"stall_number": new_stalls_str,
+			"utr_number": utr_number,
+			"image": image,
+			"remarks": remarks,
+		})
+		doc.flags.ignore_permissions = True
+		doc.insert()
+		return doc.name
+
+	return None
+
+
 @handle_api_errors("ConnectFest Admin Book Stall Error")
 def admin_book_stall(**kwargs):
 	"""
-	Admin API: Directly book one or multiple stalls for an attendee on behalf of an admin.
-	Supports Cash and Online payment modes.
+	Admin API: Directly book or block one or multiple stalls for an attendee on behalf of an admin.
+	Supports Cash, Online, and Block modes, and updates ConnectFest CNR Member with stall, UTR, image, and remarks.
 	"""
-	err = check_admin_permission("admin book stall")
+	perm_key = "record payment" if getattr(getattr(frappe, "flags", None), "_in_admin_confirm_payment", False) else "admin book stall"
+	err = check_admin_permission(perm_key)
 	if err:
 		return err
 
@@ -2412,8 +2627,25 @@ def admin_book_stall(**kwargs):
 		matched_source = "BNI Chapter" if is_bni_member else "Other"
 	source_of_info = matched_source
 
-	raw_pay_mode = (data.get("payment_mode") or "Cash").strip()
-	if raw_pay_mode.lower() in ("cash", "offline"):
+	raw_action = (data.get("booking_type") or data.get("action") or "").strip().lower()
+	raw_pay_mode = (data.get("payment_mode") or "").strip()
+	is_block_flag = parse_boolean(data.get("block", 0))
+
+	if not raw_pay_mode and not raw_action and not is_block_flag:
+		frappe.local.response["http_status_code"] = 400
+		return {
+			"status": "error",
+			"error_type": "action_required",
+			"message": "Please specify whether you want to Book or Block the stall! Provide payment_mode ('Cash', 'Online', or 'Block') or block=1.",
+			"options": ["Cash", "Online", "Block"],
+		}
+
+	is_block = is_block_flag or (raw_pay_mode.lower() == "block") or (raw_action == "block")
+	if is_block:
+		payment_mode = "Block"
+	elif not raw_pay_mode:
+		payment_mode = "Online" if raw_action == "create_order" else "Cash"
+	elif raw_pay_mode.lower() in ("cash", "offline"):
 		payment_mode = "Cash"
 	elif raw_pay_mode.lower() in ("online", "razorpay", "upi", "card"):
 		payment_mode = "Online"
@@ -2424,14 +2656,18 @@ def admin_book_stall(**kwargs):
 	else:
 		payment_mode = raw_pay_mode.capitalize()
 
-	# Payment status: default to "Paid" for Cash / Admin booking unless explicitly specified
+	# Payment status: default to "Pending" for Block, "Paid" for Cash / Admin booking unless explicitly specified
 	raw_pay_status = data.get("payment_status")
 	if raw_pay_status is not None and str(raw_pay_status).strip() != "":
 		payment_status = str(raw_pay_status).strip().capitalize()
 	else:
-		payment_status = "Paid"
+		payment_status = "Pending" if is_block else "Paid"
 
-	reference_id = (data.get("reference_id") or data.get("transaction_id") or data.get("receipt_no") or data.get("razorpay_payment_id") or "").strip()
+	utr_number = (data.get("utr_number") or data.get("utr") or "").strip()
+	reference_id = (data.get("reference_id") or data.get("transaction_id") or data.get("receipt_no") or data.get("razorpay_payment_id") or utr_number or "").strip()
+	if not utr_number:
+		utr_number = reference_id
+	raw_image = (data.get("image") or data.get("payment_image") or data.get("screenshot") or data.get("proof_image") or "").strip()
 	remarks = (data.get("remarks") or data.get("notes") or "").strip()
 
 	# Auto-fill missing user details from registration_id if provided
@@ -2485,6 +2721,20 @@ def admin_book_stall(**kwargs):
 			if not chapter_name: chapter_name = ex.get("chapter_name") or ""
 			if not industry: industry = ex.get("industry") or ""
 			if not segment: segment = ex.get("segment") or ""
+
+	# Auto-fill from ConnectFest CNR Member FIRST if missing user/company details
+	if not full_name or not company_name or not email or not mobile_no:
+		cnr_info = _find_cnr_member_details(mobile_no, email)
+		if cnr_info:
+			if not full_name: full_name = cnr_info.get("full_name") or ""
+			if not email: email = cnr_info.get("email") or ""
+			if not mobile_no: mobile_no = cnr_info.get("mobile_no") or ""
+			if not company_name: company_name = cnr_info.get("company_name") or full_name
+			if not industry: industry = cnr_info.get("industry") or ""
+			if not chapter_name: chapter_name = cnr_info.get("chapter_name") or "Connect Chapter"
+			if not region_name: region_name = "Chennai"
+			if data.get("is_bni_member") is None:
+				is_bni_member = True
 
 	# Check User table for name or phone if still missing
 	if email and not full_name:
@@ -2580,6 +2830,21 @@ def admin_book_stall(**kwargs):
 				}
 			}
 
+		if st_doc.status == "Blocked" and not force:
+			frappe.local.response["http_status_code"] = 409
+			return {
+				"status": "error",
+				"error_type": "already_blocked",
+				"message": f"Stall '{st_num}' is already blocked.",
+				"details": {
+					"stall_number": st_num,
+					"status": "Blocked",
+					"blocked_reason": getattr(st_doc, "blocked_reason", None) or "",
+					"booked_by_name": st_doc.booked_by_name,
+					"booked_by_company": st_doc.booked_by_company,
+				}
+			}
+
 		# BookMyShow-Style Active Hold Protection
 		hold_info = check_stall_hold_in_redis(st_num, st_doc)
 		if hold_info.get("is_held") and not force:
@@ -2669,11 +2934,15 @@ def admin_book_stall(**kwargs):
 					}
 				}
 
-	# Process logo image if provided
+	# Process logo & payment/proof image if provided
 	company_logo = save_image_from_base64_or_url(
 		raw_logo,
 		file_name_prefix=f"logo_{mobile_no[-4:] if len(mobile_no) >= 4 else 'stall'}"
 	)
+	saved_image = save_image_from_base64_or_url(
+		raw_image,
+		file_name_prefix=f"cnr_{mobile_no[-4:] if len(mobile_no) >= 4 else 'stall'}"
+	) if (raw_image or (getattr(frappe, "request", None) and getattr(frappe.request, "files", None))) else ""
 
 	# Ensure Frappe User account exists
 	ensure_frappe_user(email, full_name, mobile_no, role="Website User")
@@ -2692,10 +2961,10 @@ def admin_book_stall(**kwargs):
 	total_amount = 0.0
 	total_base_amount = 0.0
 	total_tax_amount = 0.0
-	is_online = (payment_mode == "Online" and not reference_id)
-	is_paid = (payment_status == "Paid" and not create_order and not is_online)
-	booking_status = "Confirmed" if is_paid else "Registered"
-	actual_pay_status = "Paid" if is_paid else "Pending"
+	is_online = (not is_block and payment_mode == "Online" and not reference_id)
+	is_paid = (not is_block and payment_status == "Paid" and not create_order and not is_online)
+	booking_status = "Blocked" if is_block else ("Confirmed" if is_paid else "Registered")
+	actual_pay_status = payment_status if is_block else ("Paid" if is_paid else "Pending")
 
 	now_dt = now_datetime()
 	admin_hold_mins = get_stall_hold_duration_minutes()
@@ -2723,7 +2992,7 @@ def admin_book_stall(**kwargs):
 		total_tax_amount += tax_amount
 
 		reg_id = generate_stall_id(cache)
-		pay_id = reference_id or (f"CASH-{reg_id}" if payment_mode == "Cash" and is_paid else (f"ONLINE-ADM-{reg_id}" if is_paid else ""))
+		pay_id = reference_id or (f"BLOCK-{reg_id}" if is_block else (f"CASH-{reg_id}" if payment_mode == "Cash" and is_paid else (f"ONLINE-ADM-{reg_id}" if is_paid else "")))
 
 		reg_record = {
 			"doctype": "ConnectFest Registration",
@@ -2748,9 +3017,9 @@ def admin_book_stall(**kwargs):
 			"amount": amount,
 			"payment_status": actual_pay_status,
 			"payment_mode": payment_mode,
-			"razorpay_order_id": remarks or f"admin_order_{reg_id}",
+			"razorpay_order_id": remarks or (f"admin_block_{reg_id}" if is_block else f"admin_order_{reg_id}"),
 			"razorpay_payment_id": pay_id,
-			"razorpay_signature": "admin_verified" if is_paid else "",
+			"razorpay_signature": "admin_blocked" if is_block else ("admin_verified" if is_paid else ""),
 			"payment_date": now_str if is_paid else None,
 			"status": "Registered",
 			"creation": now_ms,
@@ -2770,7 +3039,42 @@ def admin_book_stall(**kwargs):
 		reg_record["registration_id"] = actual_reg_id
 		set_cached_record(cache, f"{STALL_CACHE_PREFIX}{actual_reg_id}", reg_record)
 
-		if is_paid:
+		if is_block:
+			# Admin Block Mode: mark stall Blocked and store exhibitor/member details
+			frappe.db.set_value(
+				"ConnectFest Stall",
+				st_num,
+				{
+					"status": "Blocked",
+					"is_blocked_by_admin": 1,
+					"blocked_reason": remarks or f"Blocked by Admin for {full_name} ({company_name})",
+					"booked_by_registration": actual_reg_id,
+					"booked_by_name": full_name,
+					"booked_by_company": company_name,
+					"booked_by_email": email,
+					"booked_by_mobile": mobile_no,
+					"payment_mode": "Block",
+					"hold_token": None,
+					"hold_expires_at": None,
+				},
+				update_modified=True,
+			)
+			cache.delete(cache.make_key(f"{STALL_LOCK_PREFIX}{st_num}"))
+			try:
+				from connectfest.services.realtime import broadcast_stall_update
+				broadcast_stall_update(
+					st_num,
+					"Blocked",
+					{
+						"booked_by_registration": actual_reg_id,
+						"booked_by_name": full_name,
+						"booked_by_company": company_name,
+						"payment_mode": "Block",
+					}
+				)
+			except Exception:
+				pass
+		elif is_paid:
 			# Cash / Direct Confirmed Booking
 			frappe.db.set_value(
 				"ConnectFest Stall",
@@ -2878,6 +3182,21 @@ def admin_book_stall(**kwargs):
 			"receipt_id": pay_id,
 		})
 
+	cnr_member_id = _update_cnr_member_booking(
+		mobile_no=mobile_no,
+		email=email,
+		full_name=full_name,
+		company_name=company_name,
+		industry=industry,
+		chapter_name=chapter_name,
+		stall_list=stall_list,
+		utr_number=utr_number,
+		image=saved_image,
+		remarks=remarks,
+		is_bni_member=is_bni_member,
+		allow_merge=(allow_new or allow_existing),
+	)
+
 	frappe.db.commit()
 	invalidate_stalls_cache()
 
@@ -2935,9 +3254,16 @@ def admin_book_stall(**kwargs):
 			return order_res
 
 
+	action_msg = (
+		f"Successfully blocked {len(booked_results)} stall(s) for {full_name} ({email})."
+		if is_block
+		else f"Successfully booked {len(booked_results)} stall(s) for {full_name} ({email}) with {payment_mode} payment."
+	)
+
 	return {
 		"status": "success",
-		"message": f"Successfully booked {len(booked_results)} stall(s) for {full_name} ({email}) with {payment_mode} payment.",
+		"action": "blocked" if is_block else "booked",
+		"message": action_msg,
 		"user": {
 			"full_name": full_name,
 			"email": email,
@@ -2963,7 +3289,11 @@ def admin_book_stall(**kwargs):
 			"currency": "INR",
 		},
 		"payment_mode": payment_mode,
-		"payment_status": payment_status,
+		"payment_status": "Pending" if is_block else payment_status,
+		"utr_number": utr_number,
+		"image": saved_image,
+		"remarks": remarks,
+		"cnr_member_updated": cnr_member_id,
 		"total_stalls": len(booked_results),
 		"total_amount": round(total_amount, 2),
 		"stalls": booked_results,

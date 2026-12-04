@@ -316,14 +316,13 @@ def admin_create_bni_member(**kwargs):
 			continue
 		em = str(parsed.get("email") or "").strip().lower()
 		parsed["email"] = em
-		if em:
-			if "@" not in em or "." not in em.split("@")[-1]:
-				errors.append({"row": idx, "mobile_no": parsed["mobile_no"], "email": em, "reason": "Valid Email Address format is required."})
-				continue
-			if em in seen_emails:
-				duplicates.append({"row": idx, "mobile_no": parsed["mobile_no"], "email": em, "reason": f"Duplicate email '{em}' in request batch."})
-				continue
-			seen_emails.add(em)
+		if not em or "@" not in em or "." not in em.split("@")[-1]:
+			errors.append({"row": idx, "mobile_no": parsed["mobile_no"], "email": em, "reason": "Valid Email Address (email) is mandatory."})
+			continue
+		if em in seen_emails:
+			duplicates.append({"row": idx, "mobile_no": parsed["mobile_no"], "email": em, "reason": f"Duplicate email '{em}' in request batch."})
+			continue
+		seen_emails.add(em)
 		if parsed["mobile_no"] in seen_mobs:
 			duplicates.append({"row": idx, "mobile_no": parsed["mobile_no"], "email": em, "reason": f"Duplicate mobile_no '{parsed['mobile_no']}' in request batch."})
 			continue

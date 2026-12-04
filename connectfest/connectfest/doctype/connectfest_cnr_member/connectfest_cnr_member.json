@@ -13,7 +13,11 @@
   "mobile_no",
   "company_name",
   "industry",
-  "chapter_name"
+  "chapter_name",
+  "stall_number",
+  "utr_number",
+  "image",
+  "remarks"
  ],
  "fields": [
   {
@@ -39,6 +43,7 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Email",
+   "reqd": 1,
    "search_index": 1
   },
   {
@@ -64,11 +69,34 @@
    "fieldname": "chapter_name",
    "fieldtype": "Data",
    "label": "Chapter Name"
+  },
+  {
+   "fieldname": "stall_number",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Stall Number",
+   "search_index": 1
+  },
+  {
+   "fieldname": "utr_number",
+   "fieldtype": "Data",
+   "label": "UTR Number",
+   "search_index": 1
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Attach Image",
+   "label": "Image"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-11 18:10:00",
+ "modified": "2026-12-04 13:35:00",
  "modified_by": "Administrator",
  "module": "ConnectFest",
  "name": "ConnectFest CNR Member",

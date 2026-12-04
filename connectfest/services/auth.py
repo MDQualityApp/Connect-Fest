@@ -341,7 +341,7 @@ RESOURCE_MODULE_MAP = {
 	"admin stall inventory": "stall",
 	"admin stall details": "stall",
 	"admin book stall": "stall",
-	"record payment": "stall",
+	"record payment": ("stall", "bni_members"),
 	"tier pricing creation": "stall",
 	"tier pricing updates": "stall",
 	"tier pricing deletion": "stall",
@@ -1406,8 +1406,12 @@ def check_admin_permission(resource_name="this administrative resource", **kwarg
 			return None
 
 		req_module = RESOURCE_MODULE_MAP.get(str(resource_name or "").strip().lower())
-		if req_module and has_module_access(resolved_user, req_module):
-			return None
+		if req_module:
+			if isinstance(req_module, (tuple, list, set)):
+				if any(has_module_access(resolved_user, m) for m in req_module):
+					return None
+			elif has_module_access(resolved_user, req_module):
+				return None
 
 		frappe.local.response["http_status_code"] = 403
 		return {
@@ -3626,7 +3630,24 @@ def admin_get_all_users(**kwargs):
 	for r in role_rows:
 		roles_by_user.setdefault(r.parent.strip().lower(), []).append(r.role)
 
-	# 5. Collect all unique attendee identities (combining User, Exhibitor, Visitor)
+	# 5. Collect all currently Blocked stalls by user email / mobile
+	blocked_stall_rows = frappe.get_all(
+		"ConnectFest Stall",
+		filters={"status": "Blocked"},
+		fields=["name", "booked_by_email", "booked_by_mobile"],
+		limit_page_length=0,
+	)
+	blocked_by_email = {}
+	blocked_by_mobile = {}
+	for bs in blocked_stall_rows:
+		em = (bs.get("booked_by_email") or "").strip().lower()
+		mob = "".join(filter(str.isdigit, str(bs.get("booked_by_mobile") or "")))[-10:]
+		if em:
+			blocked_by_email.setdefault(em, []).append(bs.name)
+		if mob:
+			blocked_by_mobile.setdefault(mob, []).append(bs.name)
+
+	# 6. Collect all unique attendee identities (combining User, Exhibitor, Visitor)
 	all_identities = set(users_by_email.keys()) | set(exhibitors_by_email.keys()) | set(visitors_by_email.keys())
 
 	unified_users = []
@@ -3685,6 +3706,12 @@ def admin_get_all_users(**kwargs):
 		last_login = str(u_doc.last_login if u_doc and u_doc.last_login else "")
 		user_image = format_full_url((u_doc.user_image if u_doc else "") or (ex_doc.company_logo if ex_doc else "") or (vis_doc.visitor_image if vis_doc else "") or "")
 
+		clean_user_mob = "".join(filter(str.isdigit, mobile))[-10:]
+		user_blocked_stalls = []
+		for st_name in (blocked_by_email.get(email_key, []) + (blocked_by_mobile.get(clean_user_mob, []) if clean_user_mob else [])):
+			if st_name not in user_blocked_stalls:
+				user_blocked_stalls.append(st_name)
+
 		exhibitor_info = None
 		if ex_list:
 			latest_ex = ex_list[0]
@@ -3734,6 +3761,8 @@ def admin_get_all_users(**kwargs):
 				"status": latest_ex.status or "Registered",
 				"total_stalls": len(ex_list),
 				"stalls_booked": all_stalls,
+				"blocked_stalls": user_blocked_stalls,
+				"blocked_stall_number": (", ".join(user_blocked_stalls)) if user_blocked_stalls else None,
 				"stalls": stalls_detail,
 			}
 
@@ -3786,6 +3815,9 @@ def admin_get_all_users(**kwargs):
 			"stall_count": len(ex_list),
 			"stall_numbers": all_user_stalls,
 			"stall_number": (", ".join(all_user_stalls)) if all_user_stalls else (ex_doc.stall_number if ex_doc else None),
+			"blocked_stall_count": len(user_blocked_stalls),
+			"blocked_stalls": user_blocked_stalls,
+			"blocked_stall_number": (", ".join(user_blocked_stalls)) if user_blocked_stalls else None,
 			"enabled": enabled,
 			"is_active": bool(enabled),
 			"user_image": user_image,
