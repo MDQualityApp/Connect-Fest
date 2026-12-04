@@ -490,8 +490,9 @@ def _enrich_bni_members_with_stalls(member_rows):
 		m["blocked_stall_count"] = len(blocked)
 		m["blocked_stalls"] = blocked
 		m["blocked_stall_number"] = (", ".join(blocked)) if blocked else None
-		if m.get("image"):
-			m["image"] = format_full_url(m.get("image"))
+		m["utr_number"] = m.get("utr_number") or None
+		m["image"] = format_full_url(m.get("image")) if m.get("image") else None
+		m["remarks"] = m.get("remarks") or None
 
 
 def admin_get_bni_members(**kwargs):
@@ -589,11 +590,15 @@ def admin_get_bni_member(mobile_no=None, **kwargs):
 	clean_mob = normalize_phone_number(raw_mob)
 
 	member = None
+	member_fields = ["name", "first_name", "last_name", "member_name", "mobile_no", "email", "company_name", "industry", "chapter_name", "creation", "modified"]
+	for extra_col in ("stall_number", "utr_number", "image", "remarks"):
+		if frappe.db.has_column("ConnectFest CNR Member", extra_col):
+			member_fields.append(extra_col)
 	if clean_mob:
 		member = frappe.db.get_value(
 			"ConnectFest CNR Member",
 			{"mobile_no": clean_mob},
-			["name", "first_name", "last_name", "member_name", "mobile_no", "email", "company_name", "industry", "chapter_name", "creation", "modified"],
+			member_fields,
 			as_dict=True,
 		)
 	if not member and raw_mob:
@@ -606,6 +611,8 @@ def admin_get_bni_member(mobile_no=None, **kwargs):
 			"status": "error",
 			"message": "Member not found.",
 		}
+
+	_enrich_bni_members_with_stalls([member])
 
 	return {
 		"status": "success",
