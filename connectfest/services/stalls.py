@@ -3234,6 +3234,8 @@ def admin_book_stall(**kwargs):
 				"payment_mode": "Online",
 				"razorpay_order_id": (order_res.get("order") or {}).get("id") or "",
 			})
+			from connectfest.services.common import update_registration_hmac
+			update_registration_hmac(first_reg_id)
 			frappe.db.commit()
 			return {
 				"status": "success",

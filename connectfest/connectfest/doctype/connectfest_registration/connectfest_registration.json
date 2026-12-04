@@ -383,6 +383,14 @@
             "fieldname": "pass_2_pass_url",
             "fieldtype": "Attach Image",
             "label": "Co-Exhibitor Pass Badge"
+        },
+        {
+            "fieldname": "integrity_hmac",
+            "fieldtype": "Data",
+            "hidden": 1,
+            "label": "Integrity HMAC",
+            "no_copy": 1,
+            "read_only": 1
         }
     ],
     "index_web_pages_for_search": 0,

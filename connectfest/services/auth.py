@@ -4156,6 +4156,9 @@ def verify_and_update_contact(otp=None, **kwargs):
 			frappe.db.set_value("User", sess_user, "phone", new_mob)
 			if frappe.db.exists("ConnectFest Registration", {"email": sess_user}):
 				frappe.db.set_value("ConnectFest Registration", {"email": sess_user}, "mobile_no", new_mob)
+				from connectfest.services.common import update_registration_hmac
+				for r_name in frappe.get_all("ConnectFest Registration", filters={"email": sess_user}, pluck="name"):
+					update_registration_hmac(r_name)
 			if frappe.db.exists("ConnectFest Visitor Registration", {"email": sess_user}):
 				frappe.db.set_value("ConnectFest Visitor Registration", {"email": sess_user}, "mobile_no", new_mob)
 			updated_fields["mobile_no"] = new_mob
@@ -4164,6 +4167,9 @@ def verify_and_update_contact(otp=None, **kwargs):
 			frappe.db.set_value("User", sess_user, "email", new_em)
 			if frappe.db.exists("ConnectFest Registration", {"email": sess_user}):
 				frappe.db.set_value("ConnectFest Registration", {"email": sess_user}, "email", new_em)
+				from connectfest.services.common import update_registration_hmac
+				for r_name in frappe.get_all("ConnectFest Registration", filters={"email": new_em}, pluck="name"):
+					update_registration_hmac(r_name)
 			if frappe.db.exists("ConnectFest Visitor Registration", {"email": sess_user}):
 				frappe.db.set_value("ConnectFest Visitor Registration", {"email": sess_user}, "email", new_em)
 			updated_fields["email"] = new_em

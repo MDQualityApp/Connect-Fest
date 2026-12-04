@@ -150,6 +150,21 @@ class ConnectFestRegistration(Document):
 					except Exception:
 						pass
 
+	def before_save(self):
+		try:
+			from connectfest.services.common import compute_registration_hmac
+			if hasattr(self, "integrity_hmac") or frappe.db.has_column("ConnectFest Registration", "integrity_hmac"):
+				self.integrity_hmac = compute_registration_hmac(
+					self.registration_id or self.name,
+					self.stall_number,
+					self.email,
+					self.mobile_no,
+					self.payment_status,
+					self.amount,
+				)
+		except Exception:
+			pass
+
 	def set_pricing(self):
 		# Immutability Rule: If payment is already Confirmed/Paid, the transaction amount is strictly locked!
 		# Admin price changes or surcharge updates must NEVER retroactively alter paid bookings!

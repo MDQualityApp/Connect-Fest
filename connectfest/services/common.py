@@ -770,5 +770,97 @@ def verify_record_access_or_pass_code(record_email, pass_code_used=False, **kwar
 	return {"status": "forbidden", "message": "Access Denied."}
 
 
+def _get_hmac_secret():
+	"""Returns server-side HMAC secret from site_config.json (never stored in DB)."""
+	conf = getattr(frappe, "local", None) and getattr(frappe.local, "conf", None)
+	if not conf:
+		conf = getattr(frappe, "conf", {}) or {}
+	return str(
+		conf.get("connectfest_hmac_secret")
+		or conf.get("encryption_key")
+		or "connectfest-default-hmac-key"
+	)
+
+
+def compute_registration_hmac(reg_id, stall_number, email, mobile_no, payment_status, amount):
+	"""Computes SHA-256 HMAC over critical ConnectFest Registration fields."""
+	import hashlib
+	import hmac as _hmac
+
+	r_id = str(reg_id or "").strip()
+	st = str(stall_number or "").strip().upper()
+	em = str(email or "").strip().lower()
+	mob = "".join(filter(str.isdigit, str(mobile_no or "")))[-10:]
+	pst = str(payment_status or "Pending").strip()
+	amt = f"{flt(amount):.2f}"
+	payload = f"{r_id}|{st}|{em}|{mob}|{pst}|{amt}"
+	return _hmac.new(_get_hmac_secret().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def verify_registration_hmac(reg_record):
+	"""
+	Verifies integrity_hmac on a ConnectFest Registration dict/doc.
+	Returns (True, 'ok'|'legacy') if valid or unsealed legacy record,
+	or (False, 'Data Tampered! ...') if stored HMAC mismatches.
+	"""
+	import hmac as _hmac
+
+	if not reg_record:
+		return True, "empty"
+	stored = reg_record.get("integrity_hmac")
+	amount_val = reg_record.get("amount")
+	if (stored is None or amount_val is None) and reg_record.get("name") and frappe.db.has_column("ConnectFest Registration", "integrity_hmac"):
+		db_vals = frappe.db.get_value(
+			"ConnectFest Registration",
+			reg_record.get("name"),
+			["integrity_hmac", "amount"],
+			as_dict=True,
+		) or {}
+		if stored is None:
+			stored = db_vals.get("integrity_hmac")
+		if amount_val is None:
+			amount_val = db_vals.get("amount")
+
+	stored = str(stored or "").strip()
+	if not stored:
+		return True, "legacy"
+
+	expected = compute_registration_hmac(
+		reg_record.get("registration_id") or reg_record.get("name"),
+		reg_record.get("stall_number"),
+		reg_record.get("email"),
+		reg_record.get("mobile_no"),
+		reg_record.get("payment_status"),
+		amount_val,
+	)
+	if _hmac.compare_digest(stored, expected):
+		return True, "ok"
+	return False, "Data Tampered! Registration integrity verification failed."
+
+
+def update_registration_hmac(reg_name):
+	"""Recomputes and updates integrity_hmac after direct db.set_value updates."""
+	if not reg_name or not frappe.db.has_column("ConnectFest Registration", "integrity_hmac"):
+		return
+	row = frappe.db.get_value(
+		"ConnectFest Registration",
+		reg_name,
+		["name", "registration_id", "stall_number", "email", "mobile_no", "payment_status", "amount"],
+		as_dict=True,
+	)
+	if not row:
+		return
+	sig = compute_registration_hmac(
+		row.get("registration_id") or row.get("name"),
+		row.get("stall_number"),
+		row.get("email"),
+		row.get("mobile_no"),
+		row.get("payment_status"),
+		row.get("amount"),
+	)
+	frappe.db.set_value("ConnectFest Registration", row.get("name"), "integrity_hmac", sig, update_modified=False)
+
+
+
 
 
