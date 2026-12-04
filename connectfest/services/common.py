@@ -845,7 +845,10 @@ def update_registration_hmac(reg_name):
 	row = frappe.db.get_value(
 		"ConnectFest Registration",
 		reg_name,
-		["name", "registration_id", "stall_number", "email", "mobile_no", "payment_status", "amount"],
+		[
+			"name", "registration_id", "full_name", "company_name",
+			"stall_number", "email", "mobile_no", "payment_status", "payment_mode", "amount",
+		],
 		as_dict=True,
 	)
 	if not row:
@@ -859,6 +862,86 @@ def update_registration_hmac(reg_name):
 		row.get("amount"),
 	)
 	frappe.db.set_value("ConnectFest Registration", row.get("name"), "integrity_hmac", sig, update_modified=False)
+	append_booking_ledger(row, action="Updated")
+
+
+def append_booking_ledger(reg_record, action="Saved"):
+	"""
+	Appends an immutable, hash-chained snapshot to ConnectFest Booking Ledger
+	so the original owner of any booking/stall can always be traced even if
+	tabConnectFest Registration is modified directly in the database.
+	"""
+	try:
+		if not reg_record or not frappe.db.table_exists("ConnectFest Booking Ledger"):
+			return
+		import hashlib
+		import hmac as _hmac
+
+		reg_id = str(reg_record.get("registration_id") or reg_record.get("name") or "").strip()
+		stall = str(reg_record.get("stall_number") or "").strip().upper()
+		em = str(reg_record.get("email") or "").strip().lower()
+		mob = str(reg_record.get("mobile_no") or "").strip()
+		pst = str(reg_record.get("payment_status") or "Pending").strip()
+		pmode = str(reg_record.get("payment_mode") or "").strip()
+		amt = flt(reg_record.get("amount"))
+		fname = str(reg_record.get("full_name") or "").strip()
+		comp = str(reg_record.get("company_name") or "").strip()
+
+		# Skip duplicate consecutive block if nothing key changed for this registration
+		last_for_reg = frappe.db.sql(
+			"""
+			SELECT stall_number, email, mobile_no, payment_status, amount
+			FROM `tabConnectFest Booking Ledger`
+			WHERE registration_id = %(reg_id)s
+			ORDER BY creation DESC LIMIT 1
+			""",
+			{"reg_id": reg_id},
+			as_dict=True,
+		)
+		if last_for_reg:
+			lr = last_for_reg[0]
+			if (
+				str(lr.get("stall_number") or "").strip().upper() == stall
+				and str(lr.get("email") or "").strip().lower() == em
+				and str(lr.get("mobile_no") or "").strip() == mob
+				and str(lr.get("payment_status") or "").strip() == pst
+				and round(flt(lr.get("amount")), 2) == round(amt, 2)
+			):
+				return
+
+		latest_block = frappe.db.sql(
+			"SELECT block_hash FROM `tabConnectFest Booking Ledger` ORDER BY creation DESC LIMIT 1",
+			as_dict=True,
+		)
+		prev_hash = (latest_block[0].get("block_hash") if latest_block else None) or "GENESIS"
+		rec_at = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
+		rec_by = (getattr(getattr(frappe, "session", None), "user", None) or "Administrator")
+
+		chain_payload = f"{prev_hash}|{reg_id}|{stall}|{em}|{mob}|{pst}|{amt:.2f}|{rec_at}"
+		block_hash = _hmac.new(_get_hmac_secret().encode("utf-8"), chain_payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+		doc = frappe.get_doc({
+			"doctype": "ConnectFest Booking Ledger",
+			"registration_id": reg_id,
+			"stall_number": stall,
+			"action": action,
+			"full_name": fname,
+			"company_name": comp,
+			"email": em,
+			"mobile_no": mob,
+			"payment_status": pst,
+			"payment_mode": pmode,
+			"amount": amt,
+			"prev_hash": prev_hash,
+			"block_hash": block_hash,
+			"recorded_at": rec_at,
+			"recorded_by": rec_by,
+		})
+		doc.flags.ignore_permissions = True
+		doc.insert()
+	except Exception:
+		pass
+
 
 
 

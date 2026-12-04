@@ -485,19 +485,10 @@ def download_exhibitor_badge(code=None, registration_id=None, stall_number=None,
 		frappe.local.response["http_status_code"] = 404
 		return {"status": "error", "message": "Exhibitor registration not found"}
 
-	from connectfest.services.common import verify_record_access_or_pass_code, verify_registration_hmac
+	from connectfest.services.common import verify_record_access_or_pass_code
 	err = verify_record_access_or_pass_code(rec.get("email"), pass_code_used=bool(pass_code), **kwargs)
 	if err:
 		return err
-
-	is_intact, tamper_msg = verify_registration_hmac(rec)
-	if not is_intact:
-		frappe.log_error(
-			title="ConnectFest Data Tampered Alert (Badge)",
-			message=f"HMAC mismatch on registration {rec.get('registration_id') or rec.get('name')} (stall {rec.get('stall_number')})",
-		)
-		frappe.local.response["http_status_code"] = 403
-		return {"status": "error", "error_type": "data_tampered", "message": tamper_msg}
 
 	badge_rel_path = generate_exhibitor_badge_image(rec, pass_index=p_idx)
 	if not badge_rel_path:

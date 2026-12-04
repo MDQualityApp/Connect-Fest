@@ -412,6 +412,88 @@ def admin_create_bni_member(**kwargs):
 	}
 
 
+def _enrich_bni_members_with_stalls(member_rows):
+	"""Attach stall_numbers, blocked_stalls, and CNR booking metadata without disturbing existing fields."""
+	if not member_rows:
+		return
+
+	emails = set()
+	mobs = set()
+	for m in member_rows:
+		em = (m.get("email") or "").strip().lower()
+		mob = normalize_phone_number(m.get("mobile_no"))
+		if em:
+			emails.add(em)
+		if mob:
+			mobs.add(mob)
+
+	booked_by_em, booked_by_mob = {}, {}
+	blocked_by_em, blocked_by_mob = {}, {}
+
+	stall_rows = frappe.get_all(
+		"ConnectFest Stall",
+		filters={"status": ("in", ["Booked", "Blocked"])},
+		fields=["name", "status", "booked_by_email", "booked_by_mobile"],
+		limit_page_length=0,
+	)
+	for st in stall_rows:
+		em = (st.get("booked_by_email") or "").strip().lower()
+		mob = normalize_phone_number(st.get("booked_by_mobile"))
+		if (em and em in emails) or (mob and mob in mobs):
+			target_em = blocked_by_em if st.status == "Blocked" else booked_by_em
+			target_mob = blocked_by_mob if st.status == "Blocked" else booked_by_mob
+			if em:
+				target_em.setdefault(em, []).append(st.name)
+			if mob:
+				target_mob.setdefault(mob, []).append(st.name)
+
+	reg_by_em, reg_by_mob = {}, {}
+	if emails or mobs:
+		reg_rows = frappe.db.sql(
+			"""
+			SELECT email, mobile_no, stall_number, payment_mode
+			FROM `tabConnectFest Registration`
+			WHERE stall_number IS NOT NULL AND stall_number != ''
+			  AND (LOWER(TRIM(email)) IN %(emails)s OR mobile_no IN %(mobs)s)
+			ORDER BY creation DESC
+			""",
+			{"emails": tuple(emails) or ("__none__",), "mobs": tuple(mobs) or ("__none__",)},
+			as_dict=True,
+		)
+		for r in reg_rows:
+			if str(r.get("payment_mode") or "").lower() == "block":
+				continue
+			em = (r.get("email") or "").strip().lower()
+			mob = normalize_phone_number(r.get("mobile_no"))
+			if em:
+				reg_by_em.setdefault(em, []).append(r.stall_number)
+			if mob:
+				reg_by_mob.setdefault(mob, []).append(r.stall_number)
+
+	for m in member_rows:
+		em = (m.get("email") or "").strip().lower()
+		mob = normalize_phone_number(m.get("mobile_no"))
+
+		booked = []
+		for s in (booked_by_em.get(em, []) + booked_by_mob.get(mob, []) + reg_by_em.get(em, []) + reg_by_mob.get(mob, [])):
+			if s and s not in booked:
+				booked.append(s)
+
+		blocked = []
+		for s in (blocked_by_em.get(em, []) + blocked_by_mob.get(mob, [])):
+			if s and s not in blocked:
+				blocked.append(s)
+
+		m["stall_count"] = len(booked)
+		m["stall_numbers"] = booked
+		m["stall_number"] = (", ".join(booked)) if booked else (m.get("stall_number") or None)
+		m["blocked_stall_count"] = len(blocked)
+		m["blocked_stalls"] = blocked
+		m["blocked_stall_number"] = (", ".join(blocked)) if blocked else None
+		if m.get("image"):
+			m["image"] = format_full_url(m.get("image"))
+
+
 def admin_get_bni_members(**kwargs):
 	"""
 	Admin API: List all BNI Members with search on name/number and pagination.
@@ -432,9 +514,14 @@ def admin_get_bni_members(**kwargs):
 	page = max(1, cint(raw_page))
 	limit = cint(raw_limit) if raw_limit and str(raw_limit).lower() != "all" else 0
 
+	base_fields = ["name", "first_name", "last_name", "member_name", "mobile_no", "email", "company_name", "industry", "chapter_name", "creation", "modified"]
+	for extra_col in ("stall_number", "utr_number", "image", "remarks"):
+		if frappe.db.has_column("ConnectFest CNR Member", extra_col):
+			base_fields.append(extra_col)
+
 	members = frappe.get_all(
 		"ConnectFest CNR Member",
-		fields=["name", "first_name", "last_name", "member_name", "mobile_no", "email", "company_name", "industry", "chapter_name", "creation", "modified"],
+		fields=base_fields,
 		order_by="creation DESC",
 		limit=5000,
 	)
@@ -468,6 +555,8 @@ def admin_get_bni_members(**kwargs):
 		tot_pages = 1
 		has_next = False
 		has_prev = False
+
+	_enrich_bni_members_with_stalls(paginated)
 
 	return {
 		"status": "success",

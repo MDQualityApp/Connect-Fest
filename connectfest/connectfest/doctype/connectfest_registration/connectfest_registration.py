@@ -165,6 +165,13 @@ class ConnectFestRegistration(Document):
 		except Exception:
 			pass
 
+	def on_update(self):
+		try:
+			from connectfest.services.common import append_booking_ledger
+			append_booking_ledger(self, action="Paid" if self.payment_status == "Paid" else ("Blocked" if self.payment_mode == "Block" else "Saved"))
+		except Exception:
+			pass
+
 	def set_pricing(self):
 		# Immutability Rule: If payment is already Confirmed/Paid, the transaction amount is strictly locked!
 		# Admin price changes or surcharge updates must NEVER retroactively alter paid bookings!
