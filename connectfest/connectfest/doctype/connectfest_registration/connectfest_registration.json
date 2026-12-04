@@ -39,6 +39,9 @@
         "razorpay_payment_id",
         "razorpay_signature",
         "payment_date",
+        "utr_number",
+        "payment_image",
+        "remarks",
         "gate_checkin_section",
         "pass_code",
         "qr_payload",
@@ -391,6 +394,21 @@
             "label": "Integrity HMAC",
             "no_copy": 1,
             "read_only": 1
+        },
+        {
+            "fieldname": "utr_number",
+            "fieldtype": "Data",
+            "label": "UTR Number"
+        },
+        {
+            "fieldname": "payment_image",
+            "fieldtype": "Attach Image",
+            "label": "Payment Image"
+        },
+        {
+            "fieldname": "remarks",
+            "fieldtype": "Small Text",
+            "label": "Remarks"
         }
     ],
     "index_web_pages_for_search": 0,

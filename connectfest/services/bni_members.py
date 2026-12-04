@@ -448,10 +448,17 @@ def _enrich_bni_members_with_stalls(member_rows):
 				target_mob.setdefault(mob, []).append(st.name)
 
 	reg_by_em, reg_by_mob = {}, {}
+	reg_details_by_em, reg_details_by_mob = {}, {}
 	if emails or mobs:
+		extra_reg_cols = []
+		for col in ("utr_number", "payment_image", "remarks"):
+			if frappe.db.has_column("ConnectFest Registration", col):
+				extra_reg_cols.append(col)
+		extra_sql = (", " + ", ".join(extra_reg_cols)) if extra_reg_cols else ""
 		reg_rows = frappe.db.sql(
-			"""
-			SELECT email, mobile_no, stall_number, payment_mode
+			f"""
+			SELECT registration_id, email, mobile_no, stall_number, payment_mode, payment_status,
+			       razorpay_payment_id, razorpay_order_id{extra_sql}
 			FROM `tabConnectFest Registration`
 			WHERE stall_number IS NOT NULL AND stall_number != ''
 			  AND (LOWER(TRIM(email)) IN %(emails)s OR mobile_no IN %(mobs)s)
@@ -461,14 +468,17 @@ def _enrich_bni_members_with_stalls(member_rows):
 			as_dict=True,
 		)
 		for r in reg_rows:
-			if str(r.get("payment_mode") or "").lower() == "block":
-				continue
 			em = (r.get("email") or "").strip().lower()
 			mob = normalize_phone_number(r.get("mobile_no"))
+			if str(r.get("payment_mode") or "").lower() != "block":
+				if em:
+					reg_by_em.setdefault(em, []).append(r.stall_number)
+				if mob:
+					reg_by_mob.setdefault(mob, []).append(r.stall_number)
 			if em:
-				reg_by_em.setdefault(em, []).append(r.stall_number)
+				reg_details_by_em.setdefault(em, []).append(r)
 			if mob:
-				reg_by_mob.setdefault(mob, []).append(r.stall_number)
+				reg_details_by_mob.setdefault(mob, []).append(r)
 
 	for m in member_rows:
 		em = (m.get("email") or "").strip().lower()
@@ -484,15 +494,35 @@ def _enrich_bni_members_with_stalls(member_rows):
 			if s and s not in blocked:
 				blocked.append(s)
 
+		# Per-stall array with individual utr_number, image, remarks (no duplicate top-level arrays/strings)
+		seen_stalls = set()
+		stalls_detail = []
+		for r in (reg_details_by_em.get(em, []) + reg_details_by_mob.get(mob, [])):
+			st_num = r.get("stall_number")
+			if not st_num or st_num in seen_stalls:
+				continue
+			seen_stalls.add(st_num)
+			r_utr = r.get("utr_number") or (r.get("razorpay_payment_id") if r.get("razorpay_payment_id") and not str(r.get("razorpay_payment_id")).startswith(("CASH-", "BLOCK-", "ONLINE-")) else None)
+			r_img = format_full_url(r.get("payment_image")) if r.get("payment_image") else None
+			r_rem = r.get("remarks") or None
+			stalls_detail.append({
+				"registration_id": r.get("registration_id"),
+				"stall_number": st_num,
+				"payment_mode": r.get("payment_mode"),
+				"payment_status": r.get("payment_status"),
+				"utr_number": r_utr,
+				"image": r_img,
+				"remarks": r_rem,
+			})
+
+		for dup_key in ("stall_number", "utr_number", "image", "remarks"):
+			m.pop(dup_key, None)
+
 		m["stall_count"] = len(booked)
 		m["stall_numbers"] = booked
-		m["stall_number"] = (", ".join(booked)) if booked else (m.get("stall_number") or None)
 		m["blocked_stall_count"] = len(blocked)
 		m["blocked_stalls"] = blocked
-		m["blocked_stall_number"] = (", ".join(blocked)) if blocked else None
-		m["utr_number"] = m.get("utr_number") or None
-		m["image"] = format_full_url(m.get("image")) if m.get("image") else None
-		m["remarks"] = m.get("remarks") or None
+		m["stalls"] = stalls_detail
 
 
 def admin_get_bni_members(**kwargs):

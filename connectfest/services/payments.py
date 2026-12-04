@@ -1922,6 +1922,12 @@ def admin_confirm_payment(**kwargs):
 			reg_doc.amount = final_amount
 			reg_doc.payment_mode = "Online"
 			reg_doc.payment_status = "Pending"
+			if utr_number:
+				reg_doc.utr_number = utr_number
+			if saved_image:
+				reg_doc.payment_image = saved_image
+			if remarks:
+				reg_doc.remarks = remarks
 			if order_res.get("order") and order_res["order"].get("id"):
 				reg_doc.razorpay_order_id = order_res["order"]["id"]
 			reg_doc.save(ignore_permissions=True)
@@ -2033,6 +2039,12 @@ def admin_confirm_payment(**kwargs):
 		reg_doc.razorpay_payment_id = block_ref
 		reg_doc.razorpay_order_id = remarks or f"admin_block_{actual_reg_id}"
 		reg_doc.razorpay_signature = "admin_blocked"
+		if utr_number:
+			reg_doc.utr_number = utr_number
+		if saved_image:
+			reg_doc.payment_image = saved_image
+		if remarks:
+			reg_doc.remarks = remarks
 		reg_doc.save(ignore_permissions=True)
 
 		stall_doc.reload()
@@ -2120,6 +2132,12 @@ def admin_confirm_payment(**kwargs):
 	reg_doc.status = "Registered"
 	reg_doc.razorpay_payment_id = ref_id
 	reg_doc.payment_date = now_str
+	if utr_number:
+		reg_doc.utr_number = utr_number
+	if saved_image:
+		reg_doc.payment_image = saved_image
+	if remarks:
+		reg_doc.remarks = remarks
 	if not getattr(reg_doc, "pass_code", None) or str(reg_doc.pass_code).startswith("CF-2611-"):
 		from connectfest.services.common import generate_secure_pass_code
 		reg_doc.pass_code = generate_secure_pass_code("CF")
