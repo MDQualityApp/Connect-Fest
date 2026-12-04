@@ -1784,8 +1784,8 @@ def admin_confirm_payment(**kwargs):
 					"industry": prev.industry or "-",
 					"segment": prev.segment or "-",
 					"is_bni_member": 1 if prev.is_bni_member else 0,
-					"region_name": prev.region_name or "",
-					"chapter_name": prev.chapter_name or "",
+					"region_name": (prev.region_name or "Chennai") if prev.is_bni_member else "",
+					"chapter_name": (prev.chapter_name or "Connect Chapter") if prev.is_bni_member else "",
 					"source_of_info": getattr(prev, "source_of_info", "Other") or "Other",
 					"stall_number": chosen_stall,
 					"status": "Registered",
@@ -1884,7 +1884,12 @@ def admin_confirm_payment(**kwargs):
 		reg_doc.insert(ignore_permissions=True)
 		frappe.db.commit()
 
-	actual_reg_id = reg_doc.registration_id or reg_doc.name
+	actual_reg_id = doc_reg_id = reg_doc.registration_id or reg_doc.name
+	if getattr(reg_doc, "is_bni_member", 0):
+		if not getattr(reg_doc, "region_name", None):
+			reg_doc.region_name = region_name or "Chennai"
+		if not getattr(reg_doc, "chapter_name", None):
+			reg_doc.chapter_name = chapter_name or "Connect Chapter"
 
 	# Already booked check: reject only if booked by ANOTHER exhibitor
 	if stall_doc.status == "Booked" and stall_doc.booked_by_registration and stall_doc.booked_by_registration != actual_reg_id:
