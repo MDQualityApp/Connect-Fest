@@ -1576,21 +1576,6 @@ def admin_bulk_create_stalls(**kwargs):
 		doc.insert()
 		created.append(s_num)
 
-	cnr_member_id = _update_cnr_member_booking(
-		mobile_no=mobile_no,
-		email=email,
-		full_name=full_name,
-		company_name=company_name,
-		industry=industry,
-		chapter_name=chapter_name,
-		stall_list=stall_list,
-		utr_number=utr_number,
-		image=saved_image,
-		remarks=remarks,
-		is_bni_member=is_bni_member,
-		allow_merge=(allow_new or allow_existing),
-	)
-
 	frappe.db.commit()
 	invalidate_stalls_cache()
 
@@ -1673,20 +1658,6 @@ def admin_create_stall(stall_number=None, tier=None, dimensions=None, price=None
 	})
 	doc.flags.ignore_permissions = True
 	doc.insert()
-	cnr_member_id = _update_cnr_member_booking(
-		mobile_no=mobile_no,
-		email=email,
-		full_name=full_name,
-		company_name=company_name,
-		industry=industry,
-		chapter_name=chapter_name,
-		stall_list=stall_list,
-		utr_number=utr_number,
-		image=saved_image,
-		remarks=remarks,
-		is_bni_member=is_bni_member,
-		allow_merge=(allow_new or allow_existing),
-	)
 
 	frappe.db.commit()
 	invalidate_stalls_cache()
@@ -1762,20 +1733,6 @@ def admin_update_stall(stall_number=None, **kwargs):
 		stall.crn = 1 if (parse_boolean(raw_crn) or str(raw_crn).strip().lower() in ("1", "true", "yes", "on", "crn")) else 0
 
 	stall.save(ignore_permissions=True)
-	cnr_member_id = _update_cnr_member_booking(
-		mobile_no=mobile_no,
-		email=email,
-		full_name=full_name,
-		company_name=company_name,
-		industry=industry,
-		chapter_name=chapter_name,
-		stall_list=stall_list,
-		utr_number=utr_number,
-		image=saved_image,
-		remarks=remarks,
-		is_bni_member=is_bni_member,
-		allow_merge=(allow_new or allow_existing),
-	)
 
 	frappe.db.commit()
 	invalidate_stalls_cache()
@@ -1847,21 +1804,6 @@ def admin_update_stall_crn(stall_number=None, crn=None, stall_numbers=None, **kw
 			"status": "error",
 			"message": "; ".join(errors),
 		}
-
-	cnr_member_id = _update_cnr_member_booking(
-		mobile_no=mobile_no,
-		email=email,
-		full_name=full_name,
-		company_name=company_name,
-		industry=industry,
-		chapter_name=chapter_name,
-		stall_list=stall_list,
-		utr_number=utr_number,
-		image=saved_image,
-		remarks=remarks,
-		is_bni_member=is_bni_member,
-		allow_merge=(allow_new or allow_existing),
-	)
 
 	frappe.db.commit()
 	invalidate_stalls_cache()
@@ -1953,21 +1895,6 @@ def admin_delete_stall(stall_number=None, **kwargs):
 
 		frappe.db.delete("ConnectFest Stall", {"name": s_num})
 		deleted.append(s_num)
-
-	cnr_member_id = _update_cnr_member_booking(
-		mobile_no=mobile_no,
-		email=email,
-		full_name=full_name,
-		company_name=company_name,
-		industry=industry,
-		chapter_name=chapter_name,
-		stall_list=stall_list,
-		utr_number=utr_number,
-		image=saved_image,
-		remarks=remarks,
-		is_bni_member=is_bni_member,
-		allow_merge=(allow_new or allow_existing),
-	)
 
 	frappe.db.commit()
 	invalidate_stalls_cache()

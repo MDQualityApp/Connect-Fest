@@ -1188,9 +1188,8 @@ def resolve_token_or_session(token_or_sid):
 					pass
 
 			cur_ip, cur_ua = _get_request_fingerprint()
-			ua_mismatch = bool(stored_ua and cur_ua != stored_ua)
 			ip_mismatch = bool(stored_ip and cur_ip != stored_ip)
-			if ua_mismatch or ip_mismatch:
+			if ip_mismatch:
 				try:
 					if hasattr(frappe, "db") and frappe.db and frappe.db.table_exists("ConnectFest Auth Token"):
 						upd = {}
