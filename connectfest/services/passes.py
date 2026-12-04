@@ -206,21 +206,6 @@ def admin_verify_gate_pass(pass_code=None, day=None, **kwargs):
 	if exhibitor:
 		rec = exhibitor[0]
 
-		from connectfest.services.common import verify_registration_hmac
-		is_intact, tamper_msg = verify_registration_hmac(rec)
-		if not is_intact:
-			frappe.log_error(
-				title="ConnectFest Data Tampered Alert (Gate Pass)",
-				message=f"HMAC mismatch on registration {rec.get('registration_id') or rec.get('name')} (stall {rec.get('stall_number')})",
-			)
-			frappe.local.response["http_status_code"] = 403
-			return {
-				"status": "tampered",
-				"verified": False,
-				"pass_type": "exhibitor_pass",
-				"message": f"❌ SECURITY ALERT: {tamper_msg}",
-			}
-
 		# Check Stall Allocation
 		if not rec.stall_number:
 			frappe.local.response["http_status_code"] = 400
