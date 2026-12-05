@@ -583,22 +583,23 @@ def hold_stall(stall_number=None, **kwargs):
 			frappe.local.response["http_status_code"] = 404
 			return {"status": "error", "message": f"Stall '{stall_num}' does not exist"}
 
-		# Prevent duplicate payment/hold for the same stall if already Paid & Confirmed
+		# Strict 1-stall-per-user rule: prevent holding another stall if user already has a Paid stall
 		if (email or mobile_no) and stall_num:
-			existing_same_stall = frappe.db.sql("""
+			existing_paid_stall = frappe.db.sql("""
 				SELECT registration_id, stall_number FROM `tabConnectFest Registration`
 				WHERE (email = %(email)s OR (mobile_no = %(mobile)s AND %(mobile)s != ''))
-				  AND stall_number = %(stall_num)s
+				  AND stall_number IS NOT NULL AND stall_number != ''
 				  AND payment_status = 'Paid'
 				LIMIT 1
-			""", {"email": email, "mobile": mobile_no, "stall_num": stall_num}, as_dict=True)
-			if existing_same_stall:
+			""", {"email": email, "mobile": mobile_no}, as_dict=True)
+			if existing_paid_stall:
+				ex_st = existing_paid_stall[0].stall_number
 				frappe.local.response["http_status_code"] = 400
 				return {
 					"status": "error",
-					"message": f"Stall '{stall_num}' has already been paid and confirmed for your account. Multiple payments are strictly prohibited!",
+					"message": f"One user can only book one stall! Stall '{ex_st}' has already been paid and confirmed for your account.",
 					"payment_status": "Paid",
-					"stall_number": stall_num,
+					"stall_number": ex_st,
 				}
 
 		stall = frappe.get_doc("ConnectFest Stall", stall_num)
@@ -2819,7 +2820,7 @@ def admin_book_stall(**kwargs):
 		""", {"email": email, "mobile": mobile_no}, as_dict=True)
 
 		if user_regs:
-			# Check if already booked any of the requested stalls
+			# Check if already booked any of the requested stalls (Admin can book additional stalls for the same user)
 			already_booked = [r for r in user_regs if r.stall_number in stall_list and r.payment_status == "Paid"]
 			if already_booked and not force:
 				ab = already_booked[0]

@@ -239,17 +239,18 @@ def register_stall(**kwargs):
 					"message": "Email address is already registered with a different mobile number! Please use your registered mobile number."
 				}
 
-			# Check if user already booked this specific stall
+			# Strict 1-stall-per-user rule: check if user already booked ANY stall
 			if stall_number:
-				already_booked_this = [
+				already_booked_any = [
 					r for r in all_ex
-					if r.get("stall_number") == stall_number and r.get("payment_status") == "Paid"
+					if r.get("stall_number") and r.get("payment_status") == "Paid"
 				]
-				if already_booked_this:
+				if already_booked_any:
+					ex_st = already_booked_any[0].get("stall_number")
 					frappe.local.response["http_status_code"] = 400
 					return {
 						"status": "error",
-						"message": f"Stall '{stall_number}' is already booked and confirmed."
+						"message": f"One user can only book one stall! You have already booked stall '{ex_st}'."
 					}
 
 				# If user has an existing Pending registration for this same stall, return it

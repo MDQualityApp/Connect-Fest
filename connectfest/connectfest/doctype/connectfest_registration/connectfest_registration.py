@@ -53,7 +53,7 @@ class ConnectFestRegistration(Document):
 		# Prevent cross-account conflict, but allow multiple stall bookings for the same user
 		if self.email or self.mobile_no:
 			existing = frappe.db.sql("""
-				SELECT name, registration_id, email, mobile_no, stall_number, payment_status
+				SELECT name, registration_id, email, mobile_no, stall_number, payment_status, payment_mode
 				FROM `tabConnectFest Registration`
 				WHERE (email = %(email)s OR mobile_no = %(mobile)s)
 				  AND name != %(name)s
@@ -76,6 +76,21 @@ class ConnectFestRegistration(Document):
 					# If same stall already booked and paid by this user
 					if self.stall_number and ex.get("stall_number") == self.stall_number and ex.get("payment_status") == "Paid":
 						frappe.throw(frappe._("Stall '{0}' is already booked and confirmed.").format(self.stall_number))
+
+					# Strict 1-stall-per-user rule for normal users (Admin/Staff can book multiple stalls for a user)
+					if self.stall_number and ex.get("stall_number") and ex.get("stall_number") != self.stall_number:
+						if ex.get("payment_status") == "Paid" or str(ex.get("payment_mode") or "").lower() == "block":
+							sess_u = getattr(frappe.session, "user", None)
+							from connectfest.services.auth import is_admin_user, has_module_access
+							is_adm_ctx = (
+								getattr(getattr(frappe, "flags", None), "_in_admin_stall_booking", False)
+								or sess_u == "Administrator"
+								or is_admin_user(sess_u)
+								or has_module_access(sess_u, "stall")
+								or has_module_access(sess_u, "bni_members")
+							)
+							if not is_adm_ctx:
+								frappe.throw(frappe._("One user can only book one stall! You already have stall '{0}'.").format(ex.get("stall_number")))
 
 		if self.payment_mode and self.payment_mode.lower() in ("cash", "cheque", "bank transfer"):
 			sess_user = getattr(frappe.session, "user", None)

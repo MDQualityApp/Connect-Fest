@@ -1485,10 +1485,12 @@ def admin_confirm_payment(**kwargs):
 		):
 			kwargs["payment_mode"] = "Cash"
 		frappe.flags._in_admin_confirm_payment = True
+		frappe.flags._in_admin_stall_booking = True
 		try:
 			return admin_book_stall(**kwargs)
 		finally:
 			frappe.flags._in_admin_confirm_payment = False
+			frappe.flags._in_admin_stall_booking = False
 	stall_num = stall_list[0] if stall_list else ""
 	action = safe_str(data.get("action")).lower()
 	create_order = parse_boolean(data.get("create_order", 0)) or action == "create_order"
@@ -1715,7 +1717,7 @@ def admin_confirm_payment(**kwargs):
 		)
 
 		if candidates:
-			# Check if user already booked this specific stall
+			# Check if user already booked THIS specific stall (Admin can book additional stalls for the same user)
 			already_booked_this = [r for r in candidates if r.stall_number == chosen_stall and r.payment_status == "Paid"]
 			if already_booked_this and not force:
 				ab = already_booked_this[0]
