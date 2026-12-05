@@ -881,6 +881,25 @@ def select_stall(registration_id=None, stall_number=None, **kwargs):
 					)
 				prev = prev_regs[0] if prev_regs else {}
 
+				# Strict 1-stall-per-user rule in select_stall: reject if user already has a Paid stall
+				if prev_regs:
+					paid_regs = [
+						r for r in frappe.get_all(
+							"ConnectFest Registration",
+							filters={"email": user_email} if user_email else {"mobile_no": user_mobile},
+							fields=["stall_number", "payment_status"],
+						)
+						if r.get("stall_number") and r.get("payment_status") == "Paid"
+					]
+					if paid_regs:
+						frappe.local.response["http_status_code"] = 400
+						return {
+							"status": "error",
+							"message": f"One user can only book one stall! You have already booked stall '{paid_regs[0].stall_number}'.",
+							"stall_number": paid_regs[0].stall_number,
+							"payment_status": "Paid",
+						}
+
 				if not prev_regs and (user_email or user_mobile):
 					# Visitor and Event attendees cannot select stalls directly without registering as an Exhibitor
 					vis_or_evt = frappe.db.sql("""
@@ -915,7 +934,7 @@ def select_stall(registration_id=None, stall_number=None, **kwargs):
 						company_name = "Exhibitor"
 
 				new_reg_id = generate_stall_id(cache)
-				cand_mob = (user_mobile or prev.get("mobile_no") or "").strip()
+				cand_mob = (prev.get("mobile_no") or user_mobile or "").strip() if not (data.get("mobile_no") or data.get("phone")) else (user_mobile or prev.get("mobile_no") or "").strip()
 				cand_email = (user_email or prev.get("email") or "").strip().lower()
 				cand_name = (
 					data.get("full_name")
