@@ -366,6 +366,8 @@ RESOURCE_MODULE_MAP = {
 	"user status controls": "user_directory",
 	"user details access": "user_directory",
 	"scanner users directory": "user_directory",
+	# Export Reports (Super Admin + all Sub-Admin module roles)
+	"export bookings report": tuple(CONNECTFEST_MODULE_ROLES.keys()),
 }
 
 
@@ -3175,6 +3177,7 @@ def admin_toggle_user_status(user_email=None, mobile_no=None, enabled=None, **kw
 	"""
 	try:
 		from frappe.utils import cint
+		from connectfest.services.common import parse_boolean
 		err = check_admin_permission("user status controls")
 		if err:
 			return err
@@ -3182,6 +3185,7 @@ def admin_toggle_user_status(user_email=None, mobile_no=None, enabled=None, **kw
 		data = extract_request_data(kwargs)
 		target_email = (user_email or data.get("user_email") or data.get("email") or "").strip().lower()
 		target_mob = (mobile_no or data.get("mobile_no") or data.get("phone") or "").strip()
+		is_delete = parse_boolean(data.get("delete", 0)) or parse_boolean(data.get("is_delete", 0))
 
 		raw_enabled = enabled if enabled is not None else data.get("enabled")
 		if raw_enabled is None:
@@ -3204,15 +3208,93 @@ def admin_toggle_user_status(user_email=None, mobile_no=None, enabled=None, **kw
 			frappe.local.response["http_status_code"] = 404
 			return {"status": "error", "message": "User not found. Please check your entered email address."}
 
-		if new_enabled == 0:
+		if is_delete or new_enabled == 0:
 			if target_name in ("Administrator", "Guest"):
 				frappe.local.response["http_status_code"] = 403
-				return {"status": "forbidden", "message": "System core accounts cannot be disabled."}
+				return {"status": "forbidden", "message": "System core accounts cannot be disabled or deleted."}
 			sess_user, _ = resolve_authenticated_session_user(**kwargs)
 			resolved_sess = _resolve_user_doc_name(sess_user) or sess_user or ""
 			if resolved_sess and target_name.lower() == resolved_sess.lower():
 				frappe.local.response["http_status_code"] = 400
-				return {"status": "error", "message": "You cannot disable your own account."}
+				return {"status": "error", "message": "You cannot disable or delete your own account."}
+
+		if is_delete:
+			revoke_auth_token(user=target_name)
+			deleted_counts = {"registrations": 0, "visitor_registrations": 0, "bni_event_registrations": 0, "stalls_released": 0}
+
+			# Release any stalls booked/held/blocked by this user
+			stall_conds = ["booked_by_email = %(em)s"]
+			stall_params = {"em": target_email}
+			if target_mob:
+				stall_conds.append("booked_by_mobile = %(mob)s")
+				stall_params["mob"] = target_mob
+			held_stalls = frappe.db.sql(
+				f"SELECT name FROM `tabConnectFest Stall` WHERE {' OR '.join(stall_conds)}",
+				stall_params,
+				as_dict=True,
+			)
+			for st in held_stalls:
+				frappe.db.set_value(
+					"ConnectFest Stall",
+					st.name,
+					{
+						"status": "Available",
+						"is_blocked_by_admin": 0,
+						"blocked_reason": None,
+						"booked_by_registration": None,
+						"booked_by_name": None,
+						"booked_by_company": None,
+						"booked_by_email": None,
+						"booked_by_mobile": None,
+						"payment_mode": None,
+						"hold_token": None,
+						"hold_expires_at": None,
+					},
+					update_modified=True,
+				)
+				deleted_counts["stalls_released"] += 1
+
+			# Delete related ConnectFest records
+			for dt, key in (
+				("ConnectFest Registration", "registrations"),
+				("ConnectFest Visitor Registration", "visitor_registrations"),
+				("ConnectFest BNI Event Registration", "bni_event_registrations"),
+			):
+				if frappe.db.table_exists(dt):
+					cond_list = ["LOWER(TRIM(email)) = %(em)s"]
+					if target_mob:
+						cond_list.append("mobile_no = %(mob)s")
+					rows = frappe.db.sql(
+						f"SELECT name FROM `tab{dt}` WHERE {' OR '.join(cond_list)}",
+						stall_params,
+						as_dict=True,
+					)
+					for r in rows:
+						frappe.delete_doc(dt, r.name, ignore_permissions=True, force=True)
+						deleted_counts[key] += 1
+
+			if frappe.db.table_exists("ConnectFest Auth Token"):
+				for tok_name in frappe.get_all("ConnectFest Auth Token", filters={"user": target_name}, pluck="name"):
+					frappe.delete_doc("ConnectFest Auth Token", tok_name, ignore_permissions=True, force=True)
+
+			frappe.delete_doc("User", target_name, ignore_permissions=True, force=True)
+			frappe.db.commit()
+
+			if deleted_counts["stalls_released"] > 0:
+				try:
+					from connectfest.services.stalls import invalidate_stalls_cache
+					invalidate_stalls_cache()
+				except Exception:
+					pass
+
+			return {
+				"status": "success",
+				"action": "deleted",
+				"message": f"User {target_name} has been deleted successfully.",
+				"user": target_name,
+				"deleted": True,
+				"deleted_records": deleted_counts,
+			}
 
 		frappe.db.set_value("User", target_name, "enabled", new_enabled)
 		if new_enabled == 0:
