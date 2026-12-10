@@ -187,68 +187,113 @@ def fetch_report_data(filters=None):
 	return rows
 
 
+_EXPORT_FIELDNAMES = [
+	"Registration ID",
+	"Attendee Name",
+	"Email Address",
+	"Mobile Number",
+	"Role",
+	"Company Name",
+	"Location",
+	"BNI Member",
+	"Region Name",
+	"Chapter Name",
+	"Industry",
+	"Segment",
+	"Stall Number",
+	"Stall Tier",
+	"Amount (INR)",
+	"Payment Status",
+	"Payment Mode",
+	"Payment / Receipt ID",
+	"Payment Date",
+	"Source of Info",
+	"Status",
+	"Registration Date",
+]
+
+
+def _build_export_row_dict(r, sanitize_fn, numeric_amount=False):
+	"""Maps a report row dict to the standardized 22-column export dictionary."""
+	return {
+		"Registration ID": sanitize_fn(r["registration_id"]),
+		"Attendee Name": sanitize_fn(r["full_name"]),
+		"Email Address": sanitize_fn(r["email"]),
+		"Mobile Number": sanitize_fn(r["mobile_no"]),
+		"Role": sanitize_fn(r["user_type"]),
+		"Company Name": sanitize_fn(r["company_name"]),
+		"Location": sanitize_fn(r["location"]),
+		"BNI Member": sanitize_fn(r["is_bni_member"]),
+		"Region Name": sanitize_fn(r["region_name"]),
+		"Chapter Name": sanitize_fn(r["chapter_name"]),
+		"Industry": sanitize_fn(r["industry"]),
+		"Segment": sanitize_fn(r["segment"]),
+		"Stall Number": sanitize_fn(r["stall_number"]),
+		"Stall Tier": sanitize_fn(r["stall_category"]),
+		"Amount (INR)": flt(r["amount"]) if numeric_amount else f"{r['amount']:.2f}",
+		"Payment Status": sanitize_fn(r["payment_status"]),
+		"Payment Mode": sanitize_fn(r["payment_mode"]),
+		"Payment / Receipt ID": sanitize_fn(r["receipt_id"]),
+		"Payment Date": sanitize_fn(r["payment_date"]),
+		"Source of Info": sanitize_fn(r["source_of_info"]),
+		"Status": sanitize_fn(r["status"]),
+		"Registration Date": sanitize_fn(r["creation"]),
+	}
+
+
 def generate_csv_string(rows):
 	"""Generates standard CSV with UTF-8 BOM for direct Microsoft Excel compatibility."""
 	output = io.StringIO()
-	# Write UTF-8 BOM
 	output.write("\ufeff")
 
-	fieldnames = [
-		"Registration ID",
-		"Attendee Name",
-		"Email Address",
-		"Mobile Number",
-		"Role",
-		"Company Name",
-		"Location",
-		"BNI Member",
-		"Region Name",
-		"Chapter Name",
-		"Industry",
-		"Segment",
-		"Stall Number",
-		"Stall Tier",
-		"Amount (INR)",
-		"Payment Status",
-		"Payment Mode",
-		"Payment / Receipt ID",
-		"Payment Date",
-		"Source of Info",
-		"Status",
-		"Registration Date",
-	]
-
-	writer = csv.DictWriter(output, fieldnames=fieldnames)
+	writer = csv.DictWriter(output, fieldnames=_EXPORT_FIELDNAMES)
 	writer.writeheader()
 
 	from connectfest.services.common import sanitize_csv_cell
 	for r in rows:
-		writer.writerow({
-			"Registration ID": sanitize_csv_cell(r["registration_id"]),
-			"Attendee Name": sanitize_csv_cell(r["full_name"]),
-			"Email Address": sanitize_csv_cell(r["email"]),
-			"Mobile Number": sanitize_csv_cell(r["mobile_no"]),
-			"Role": sanitize_csv_cell(r["user_type"]),
-			"Company Name": sanitize_csv_cell(r["company_name"]),
-			"Location": sanitize_csv_cell(r["location"]),
-			"BNI Member": sanitize_csv_cell(r["is_bni_member"]),
-			"Region Name": sanitize_csv_cell(r["region_name"]),
-			"Chapter Name": sanitize_csv_cell(r["chapter_name"]),
-			"Industry": sanitize_csv_cell(r["industry"]),
-			"Segment": sanitize_csv_cell(r["segment"]),
-			"Stall Number": sanitize_csv_cell(r["stall_number"]),
-			"Stall Tier": sanitize_csv_cell(r["stall_category"]),
-			"Amount (INR)": f"{r['amount']:.2f}",
-			"Payment Status": sanitize_csv_cell(r["payment_status"]),
-			"Payment Mode": sanitize_csv_cell(r["payment_mode"]),
-			"Payment / Receipt ID": sanitize_csv_cell(r["receipt_id"]),
-			"Payment Date": sanitize_csv_cell(r["payment_date"]),
-			"Source of Info": sanitize_csv_cell(r["source_of_info"]),
-			"Status": sanitize_csv_cell(r["status"]),
-			"Registration Date": sanitize_csv_cell(r["creation"]),
-		})
+		writer.writerow(_build_export_row_dict(r, sanitize_csv_cell, numeric_amount=False))
 
 	return output.getvalue()
+
+
+def generate_excel_bytes(rows):
+	"""Generates a styled .xlsx workbook using openpyxl with formula-injection protection."""
+	import openpyxl
+	from openpyxl.styles import Alignment, Font, PatternFill
+	from openpyxl.utils import get_column_letter
+	from connectfest.services.common import sanitize_csv_cell
+
+	wb = openpyxl.Workbook()
+	ws = wb.active
+	ws.title = "ConnectFest Bookings"
+
+	header_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+	header_font = Font(bold=True, color="FFFFFF", size=11)
+	header_align = Alignment(horizontal="left", vertical="center")
+
+	ws.append(_EXPORT_FIELDNAMES)
+	for col_idx in range(1, len(_EXPORT_FIELDNAMES) + 1):
+		cell = ws.cell(row=1, column=col_idx)
+		cell.fill = header_fill
+		cell.font = header_font
+		cell.alignment = header_align
+
+	for r in rows:
+		row_dict = _build_export_row_dict(r, sanitize_csv_cell, numeric_amount=True)
+		ws.append([row_dict[col] for col in _EXPORT_FIELDNAMES])
+
+	for col_idx, col_name in enumerate(_EXPORT_FIELDNAMES, start=1):
+		max_len = len(col_name)
+		for row_idx in range(2, len(rows) + 2):
+			val = ws.cell(row=row_idx, column=col_idx).value
+			if val is not None:
+				max_len = max(max_len, len(str(val)))
+		ws.column_dimensions[get_column_letter(col_idx)].width = min(max_len + 4, 42)
+
+	ws.freeze_panes = "A2"
+	buf = io.BytesIO()
+	wb.save(buf)
+	return buf.getvalue()
 
 
 def generate_pdf_html(rows, filters_applied=None):
@@ -465,6 +510,28 @@ def admin_export_bookings_csv(**kwargs):
 	frappe.local.response.content_type = "text/csv; charset=utf-8"
 
 
+@handle_api_errors("ConnectFest Admin Export Bookings Excel Error")
+def admin_export_bookings_excel(**kwargs):
+	"""
+	Admin API to download a filtered Excel (.xlsx) report of all attendee and stall bookings.
+	"""
+	err = check_admin_permission("export bookings report")
+	if err:
+		return err
+
+	data = extract_request_data(kwargs)
+	rows = fetch_report_data(data)
+	xlsx_bytes = generate_excel_bytes(rows)
+
+	now_tag = now_datetime().strftime("%Y%m%d_%H%M%S")
+	filename = f"connectfest_bookings_{now_tag}.xlsx"
+
+	frappe.local.response.filename = filename
+	frappe.local.response.filecontent = xlsx_bytes
+	frappe.local.response.type = "download"
+	frappe.local.response.content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
 @handle_api_errors("ConnectFest Admin Export Bookings PDF Error")
 def admin_export_bookings_pdf(**kwargs):
 	"""
@@ -567,7 +634,9 @@ def admin_export(**kwargs):
 	if not isinstance(raw_fmt, str):
 		raw_fmt = "json"
 	fmt = raw_fmt.strip().lower()
-	if fmt not in ("csv", "pdf", "json"):
+	if fmt == "xlsx":
+		fmt = "excel"
+	if fmt not in ("csv", "pdf", "excel", "json"):
 		fmt = "json"
 
 	download = parse_boolean(data.get("download", 0))
@@ -604,6 +673,19 @@ def admin_export(**kwargs):
 			"format": "pdf",
 			"download_url": f"{base_url}/api/method/connectfest.api.admin_export_bookings_pdf{q_str}",
 			"filename": f"connectfest_bookings_{now_tag}.pdf",
+			"total_records": len(rows),
+			"filters_applied": data,
+		}
+
+	elif fmt == "excel":
+		if download:
+			return admin_export_bookings_excel(**kwargs)
+		rows = fetch_report_data(data)
+		return {
+			"status": "success",
+			"format": "excel",
+			"download_url": f"{base_url}/api/method/connectfest.api.admin_export_bookings_excel{q_str}",
+			"filename": f"connectfest_bookings_{now_tag}.xlsx",
 			"total_records": len(rows),
 			"filters_applied": data,
 		}

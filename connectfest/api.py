@@ -200,6 +200,7 @@ from connectfest.services.wati import (
 )
 from connectfest.services.reports import (
 	admin_export_bookings_csv as _admin_export_bookings_csv,
+	admin_export_bookings_excel as _admin_export_bookings_excel,
 	admin_export_bookings_pdf as _admin_export_bookings_pdf,
 	admin_get_bookings_report as _admin_get_bookings_report,
 	admin_export as _admin_export,
@@ -1236,6 +1237,14 @@ def admin_export_bookings_csv(**kwargs):
 
 
 @frappe.whitelist(allow_guest=True)
+def admin_export_bookings_excel(**kwargs):
+	"""
+	Admin API: Export attendees and stall bookings as Excel (.xlsx) file.
+	"""
+	return _admin_export_bookings_excel(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
 def admin_export_bookings_pdf(**kwargs):
 	"""
 	Admin API: Export attendees and stall bookings as a beautifully styled PDF report.
@@ -1256,7 +1265,7 @@ def admin_get_bookings_report(**kwargs):
 def admin_export(**kwargs):
 	"""
 	Unified Admin Export API:
-	Supports format: 'csv', 'pdf', 'json'
+	Supports format: 'csv', 'pdf', 'excel' (or 'xlsx'), 'json'
 	Supports download: 1 or 0
 	Supports filters: role, payment_status, payment_mode, is_bni_member, tier, status, search
 	"""
