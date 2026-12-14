@@ -22,6 +22,23 @@ def fetch_report_data(filters=None):
 
 	raw_pay_mode = filters.get("payment_mode") or ""
 	payment_mode = (raw_pay_mode if isinstance(raw_pay_mode, str) else "").strip().lower()
+	if payment_mode == "referal":
+		payment_mode = "referral"
+
+	raw_ref_flag = (
+		filters.get("booked_via_referral")
+		if filters.get("booked_via_referral") is not None
+		else (
+			filters.get("referral_only")
+			if filters.get("referral_only") is not None
+			else (filters.get("referral") if filters.get("referral") is not None else filters.get("is_referral"))
+		)
+	)
+	has_ref_flag = raw_ref_flag is not None and str(raw_ref_flag).strip() not in ("", "all")
+	target_ref_flag = str(raw_ref_flag).strip().lower() in ("1", "true", "yes") if has_ref_flag else None
+
+	raw_ref_code = filters.get("referral_code") if filters.get("referral_code") is not None else (filters.get("referal_code") or "")
+	ref_code_filter = (raw_ref_code if isinstance(raw_ref_code, str) else str(raw_ref_code or "")).strip().upper()
 
 	bni_filter = filters.get("is_bni_member") if filters.get("is_bni_member") is not None else filters.get("bni")
 
@@ -50,19 +67,23 @@ def fetch_report_data(filters=None):
 		if status_filter and status_filter != "all":
 			ex_conds.append("LOWER(status) = %(st_filter)s")
 			ex_params["st_filter"] = status_filter.lower()
+		has_ref_col = frappe.db.has_column("ConnectFest Registration", "referral_code")
+		if ref_code_filter and has_ref_col:
+			ex_conds.append("UPPER(TRIM(IFNULL(referral_code, ''))) = %(ref_code_exact)s")
+			ex_params["ref_code_exact"] = ref_code_filter
 		if search_query:
-			has_ref_col = frappe.db.has_column("ConnectFest Registration", "referral_code")
 			ref_search = " OR LOWER(IFNULL(referral_code, '')) LIKE %(q)s" if has_ref_col else ""
 			ex_conds.append(f"(LOWER(registration_id) LIKE %(q)s OR LOWER(full_name) LIKE %(q)s OR LOWER(company_name) LIKE %(q)s OR LOWER(email) LIKE %(q)s OR mobile_no LIKE %(q)s OR LOWER(stall_number) LIKE %(q)s{ref_search})")
 			ex_params["q"] = f"%{search_query}%"
 
 		ex_where = " AND ".join(ex_conds)
+		ref_col_sql = ", referral_code" if has_ref_col else ""
 		ex_query = f"""
 			SELECT name, registration_id, full_name, email, mobile_no, company_name,
 			       location, is_bni_member, region_name, chapter_name, industry, segment,
 			       source_of_info, stall_number, stall_category, amount, payment_status,
 			       payment_mode, razorpay_payment_id, payment_date, status, creation,
-			       bill, gst
+			       bill, gst{ref_col_sql}
 			FROM `tabConnectFest Registration`
 			WHERE {ex_where}
 			ORDER BY creation DESC
@@ -72,10 +93,20 @@ def fetch_report_data(filters=None):
 		for r in ex_records:
 			pay_mode = r.get("payment_mode") or ("Cash" if (r.get("razorpay_payment_id") or "").startswith("CASH") else ("Online" if r.get("payment_status") == "Paid" else "N/A"))
 			is_bni = bool(r.get("is_bni_member"))
+			r_ref_code = (r.get("referral_code") or "").strip()
+			is_ref_booking = bool(
+				pay_mode.lower() == "referral"
+				or r_ref_code
+				or str(r.get("razorpay_payment_id") or "").startswith("FREE-REF-")
+			)
 
 			if payment_mode and payment_mode != "all":
 				if pay_mode.lower() != payment_mode:
 					continue
+			if target_ref_flag is not None and is_ref_booking != target_ref_flag:
+				continue
+			if ref_code_filter and not has_ref_col and r_ref_code.upper() != ref_code_filter:
+				continue
 
 			rows.append({
 				"registration_id": r.get("registration_id") or r.get("name"),
@@ -97,6 +128,8 @@ def fetch_report_data(filters=None):
 				"amount": flt(r.get("amount", 0.0)),
 				"payment_status": r.get("payment_status") or "Pending",
 				"payment_mode": pay_mode,
+				"booked_via_referral": is_ref_booking,
+				"referral_code": r_ref_code or "-",
 				"receipt_id": r.get("razorpay_payment_id") or "-",
 				"payment_date": str(r.get("payment_date") or "-"),
 				"source_of_info": r.get("source_of_info") or "-",
@@ -104,8 +137,8 @@ def fetch_report_data(filters=None):
 				"creation": str(r.get("creation") or "")[:19],
 			})
 
-	# 2. Fetch Visitors (if role is all or visitor, and tier filter not specified)
-	if role in ("all", "visitor", "visitors") and (not tier_filter or tier_filter == "all"):
+	# 2. Fetch Visitors (if role is all or visitor, and tier / referral filter not specified)
+	if role in ("all", "visitor", "visitors") and (not tier_filter or tier_filter == "all") and target_ref_flag is not True and not ref_code_filter:
 		vis_conds = ["1=1"]
 		vis_params = {}
 		if status_filter and status_filter != "all":
@@ -582,13 +615,18 @@ def admin_get_bookings_report(**kwargs):
 	total_exhibitors = sum(1 for r in rows if r["user_type"] == "Exhibitor")
 	total_visitors = sum(1 for r in rows if r["user_type"] == "Visitor")
 	total_bni = sum(1 for r in rows if r["is_bni_member"] == "Yes")
+	total_referral_bookings = sum(1 for r in rows if r.get("booked_via_referral"))
 	total_revenue = sum(r["amount"] for r in rows if r["payment_status"] == "Paid")
 	cash_revenue = sum(r["amount"] for r in rows if r["payment_status"] == "Paid" and r["payment_mode"].lower() == "cash")
 	online_revenue = sum(r["amount"] for r in rows if r["payment_status"] == "Paid" and r["payment_mode"].lower() == "online")
 
 	query_params = []
-	for k in ["role", "status", "payment_status", "payment_mode", "is_bni_member", "tier", "search"]:
-		if data.get(k): query_params.append(f"{k}={data[k]}")
+	for k in [
+		"role", "status", "payment_status", "payment_mode", "is_bni_member", "tier", "search",
+		"booked_via_referral", "referral_only", "referral", "is_referral", "referral_code", "referal_code",
+	]:
+		if data.get(k) is not None and str(data.get(k)).strip() != "":
+			query_params.append(f"{k}={data[k]}")
 	q_str = ("?" + "&".join(query_params)) if query_params else ""
 
 	base_url = get_base_url()
@@ -601,6 +639,7 @@ def admin_get_bookings_report(**kwargs):
 			"total_exhibitors": total_exhibitors,
 			"total_visitors": total_visitors,
 			"total_bni_members": total_bni,
+			"total_referral_bookings": total_referral_bookings,
 			"total_revenue": total_revenue,
 			"cash_revenue": cash_revenue,
 			"online_revenue": online_revenue,
@@ -644,7 +683,10 @@ def admin_export(**kwargs):
 	download = parse_boolean(data.get("download", 0))
 
 	query_params = []
-	for k in ["role", "status", "payment_status", "payment_mode", "is_bni_member", "tier", "search"]:
+	for k in [
+		"role", "status", "payment_status", "payment_mode", "is_bni_member", "tier", "search",
+		"booked_via_referral", "referral_only", "referral", "is_referral", "referral_code", "referal_code",
+	]:
 		val = data.get(k)
 		if val is not None and not isinstance(val, (dict, list)) and str(val).strip() != "":
 			query_params.append(f"{k}={val}")
