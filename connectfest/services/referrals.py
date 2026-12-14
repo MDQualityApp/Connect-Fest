@@ -498,6 +498,138 @@ def admin_delete_referral_code(**kwargs):
 	}
 
 
+@handle_api_errors("ConnectFest Update Referral Code Error")
+def update_referral_code(**kwargs):
+	"""
+	Updates remarks (and optionally Active/Disabled status for unused codes) on single or multiple referral codes.
+	Used codes can have their remarks updated for audit notes, but their Used status cannot be changed.
+	"""
+	from frappe.utils import strip_html
+	from connectfest.services.auth import (
+		_resolve_user_doc_name,
+		check_admin_permission,
+		is_admin_user,
+		resolve_authenticated_session_user,
+	)
+
+	err = check_admin_permission("referral code generation", **kwargs)
+	if err:
+		return err
+
+	sess_user, _ = resolve_authenticated_session_user(**kwargs)
+	caller = _resolve_user_doc_name(sess_user) or sess_user or ""
+	super_admin = is_admin_user(caller)
+
+	data = extract_request_data(kwargs)
+	raw_list = (
+		data.get("referral_codes")
+		or data.get("referal_codes")
+		or data.get("codes")
+		or kwargs.get("referral_codes")
+		or kwargs.get("codes")
+	)
+	raw_single = (
+		data.get("referral_code")
+		or data.get("referal_code")
+		or data.get("code")
+		or kwargs.get("referral_code")
+		or kwargs.get("code")
+		or ""
+	)
+
+	target_codes = []
+	if raw_list:
+		items = raw_list if isinstance(raw_list, (list, tuple)) else str(raw_list).split(",")
+		for item in items:
+			c = str(item or "").strip().upper()
+			if c and c not in target_codes:
+				target_codes.append(c)
+	elif raw_single:
+		items = raw_single if isinstance(raw_single, (list, tuple)) else str(raw_single).split(",")
+		for item in items:
+			c = str(item or "").strip().upper()
+			if c and c not in target_codes:
+				target_codes.append(c)
+
+	if not target_codes:
+		frappe.local.response["http_status_code"] = 400
+		return {"status": "error", "message": "referral_code (or referral_codes list) is required."}
+
+	has_remarks = ("remarks" in data) or ("notes" in data) or (kwargs.get("remarks") is not None)
+	new_remarks = strip_html(str(data.get("remarks") if "remarks" in data else (data.get("notes") if "notes" in data else (kwargs.get("remarks") or "")))).strip()[:1000] if has_remarks else None
+
+	raw_status = safe_str(data.get("status") or kwargs.get("status")).capitalize()
+	if raw_status and raw_status not in ("Active", "Disabled"):
+		frappe.local.response["http_status_code"] = 400
+		return {"status": "error", "message": "status must be 'Active' or 'Disabled'."}
+
+	if not has_remarks and not raw_status:
+		frappe.local.response["http_status_code"] = 400
+		return {"status": "error", "message": "remarks or status is required to update."}
+
+	is_single = (len(target_codes) == 1) and not raw_list and "," not in str(raw_single or "")
+	updated = []
+	forbidden_codes = []
+	not_found = []
+
+	for code in target_codes:
+		if not frappe.db.exists("ConnectFest Referral Code", code):
+			if is_single:
+				frappe.local.response["http_status_code"] = 404
+				return {"status": "error", "message": "Referral code not found."}
+			not_found.append(code)
+			continue
+
+		doc = frappe.get_doc("ConnectFest Referral Code", code)
+		if not super_admin and (doc.created_by_user or "").lower() != caller.lower():
+			if is_single:
+				frappe.local.response["http_status_code"] = 403
+				return {"status": "forbidden", "message": "Access Denied: You can only edit referral codes you created."}
+			forbidden_codes.append(code)
+			continue
+
+		if raw_status and doc.status == "Used":
+			if is_single:
+				frappe.local.response["http_status_code"] = 409
+				return {
+					"status": "error",
+					"error_type": "already_used",
+					"message": f"Referral code '{code}' has already been used for stall '{doc.used_for_stall}' and its status cannot be changed.",
+				}
+			forbidden_codes.append(code)
+			continue
+
+		if has_remarks:
+			doc.remarks = new_remarks
+		if raw_status:
+			doc.status = raw_status
+		doc.flags.ignore_permissions = True
+		doc.save(ignore_permissions=True)
+		updated.append({
+			"referral_code": doc.referral_code,
+			"code_status": doc.status,
+			"remarks": doc.remarks or "",
+		})
+
+	frappe.db.commit()
+
+	if is_single and updated:
+		return {
+			"status": "success",
+			"message": f"Referral code '{updated[0]['referral_code']}' updated successfully.",
+			**updated[0],
+		}
+
+	return {
+		"status": "success",
+		"message": f"Updated {len(updated)} referral code(s).",
+		"updated_count": len(updated),
+		"updated_codes": updated,
+		"forbidden_codes": forbidden_codes,
+		"not_found": not_found,
+	}
+
+
 @handle_api_errors("ConnectFest Get Referral Bookings Error")
 def get_referral_bookings(**kwargs):
 	"""

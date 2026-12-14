@@ -252,6 +252,7 @@ from connectfest.services.referrals import (
 	generate_referral_code as _generate_referral_code,
 	get_referral_codes as _get_referral_codes,
 	get_referral_bookings as _get_referral_bookings,
+	update_referral_code as _update_referral_code,
 	admin_delete_referral_code as _admin_delete_referral_code,
 	validate_referral_code as _validate_referral_code,
 	apply_referral_code as _apply_referral_code,
@@ -1955,6 +1956,24 @@ def get_referral_codes(**kwargs):
 def admin_get_referral_codes(**kwargs):
 	"""Alias for get_referral_codes."""
 	return _get_referral_codes(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def update_referral_code(**kwargs):
+	"""Update remarks (or Active/Disabled status for unused codes) on referral code(s)."""
+	return _update_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_update_referral_code(**kwargs):
+	"""Alias for update_referral_code."""
+	return _update_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def edit_referral_code(**kwargs):
+	"""Alias for update_referral_code."""
+	return _update_referral_code(**kwargs)
 
 
 @frappe.whitelist(allow_guest=True)
