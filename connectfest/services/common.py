@@ -429,46 +429,56 @@ def log_and_return_error(title="ConnectFest Error", error=None, custom_message=N
 	}
 
 
+def _match_env_base_url(raw_val, http_host=False):
+	"""Resolve known ConnectFest environment base URLs from a host, site name, or URL."""
+	val = (raw_val or "").strip().lower().rstrip("/")
+	if not val:
+		return None
+	if "localhost" in val or "127.0.0.1" in val or (not http_host and (".local" in val or val == "local")):
+		if http_host:
+			bare_host = val.split("://", 1)[-1].split("/", 1)[0]
+			return f"http://{bare_host}".rstrip("/")
+		return "http://localhost:8080"
+	if "connectfestdev.mdqapps.online" in val:
+		return "https://connectfestdev.mdqapps.online"
+	if "connectfest.mdqapps.online" in val or "mdqapps.online" in val:
+		return "https://connectfest.mdqapps.online"
+	if "connectfesttn.in" in val:
+		return "https://api.connectfesttn.in"
+	return None
+
+
 def get_base_url():
 	"""
 	Dynamically resolves the Frappe backend base URL for API endpoints and downloads:
 	- LIVE Production: https://api.connectfesttn.in
 	- UAT Environment: https://connectfest.mdqapps.online
+	- DEV Environment: https://connectfestdev.mdqapps.online
 	- Local Environment: http://127.0.0.1:8080 or http://localhost:8080
 	"""
 	# 1. Check HTTP Request context
 	if hasattr(frappe, "request") and getattr(frappe, "request", None):
 		host = (frappe.request.headers.get("Host") or getattr(frappe.request, "host", "") or "").strip().lower()
 		if host:
-			if "localhost" in host or "127.0.0.1" in host:
-				return f"http://{host}".rstrip("/")
-			elif "connectfesttn.in" in host:
-				return "https://api.connectfesttn.in"
-			elif "mdqapps.online" in host:
-				return "https://connectfest.mdqapps.online"
-			else:
-				scheme = getattr(frappe.request, "scheme", "https")
-				return f"{scheme}://{host}".rstrip("/")
+			matched = _match_env_base_url(host, http_host=True)
+			if matched:
+				return matched
+			scheme = getattr(frappe.request, "scheme", "https")
+			return f"{scheme}://{host}".rstrip("/")
 
 	# 2. Check site config / site name
 	site_name = (getattr(frappe.local, "site", "") or "").lower()
-	if "connectfesttn.in" in site_name:
-		return "https://api.connectfesttn.in"
-	elif "mdqapps.online" in site_name:
-		return "https://connectfest.mdqapps.online"
-	elif "localhost" in site_name or "local" in site_name:
-		return "http://localhost:8080"
+	matched = _match_env_base_url(site_name)
+	if matched:
+		return matched
 
 	try:
 		site_url = (frappe.utils.get_url() or "").strip().rstrip("/")
 		if site_url:
-			if "localhost" in site_url or "127.0.0.1" in site_url:
-				return "http://localhost:8080"
-			elif "connectfesttn.in" in site_url:
-				return "https://api.connectfesttn.in"
-			elif "mdqapps.online" in site_url:
-				return "https://connectfest.mdqapps.online"
-			elif site_url.startswith("http"):
+			matched = _match_env_base_url(site_url)
+			if matched:
+				return matched
+			if site_url.startswith("http"):
 				return site_url
 	except Exception:
 		pass

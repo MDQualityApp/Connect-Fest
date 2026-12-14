@@ -4,7 +4,7 @@ import urllib.parse
 import concurrent.futures
 import frappe
 from frappe.utils import flt, now_datetime
-from connectfest.services.common import extract_request_data, handle_api_errors
+from connectfest.services.common import extract_request_data, get_base_url, handle_api_errors
 
 def get_email_header_style():
 	return """
@@ -20,55 +20,6 @@ def get_email_header_style():
 		border: 1px solid #e2e8f0;
 	"""
 
-
-def get_base_url():
-	"""
-	Dynamically resolves the Frappe backend base URL for API endpoints and downloads:
-	- LIVE Production: https://api.connectfesttn.in
-	- UAT Environment: https://connectfest.mdqapps.online
-	- Local Environment: http://127.0.0.1:8080
-	"""
-	# 1. Check HTTP Request context
-	if hasattr(frappe, "request") and getattr(frappe, "request", None):
-		host = (frappe.request.headers.get("Host") or getattr(frappe.request, "host", "") or "").strip().lower()
-		if host:
-			if "localhost" in host:
-				port = host.split(":")[-1] if ":" in host else "8080"
-				return f"http://127.0.0.1:{port}"
-			elif "127.0.0.1" in host:
-				return f"http://{host}".rstrip("/")
-			elif "connectfesttn.in" in host:
-				return "https://api.connectfesttn.in"
-			elif "mdqapps.online" in host:
-				return "https://connectfest.mdqapps.online"
-			else:
-				scheme = getattr(frappe.request, "scheme", "https")
-				return f"{scheme}://{host}".rstrip("/")
-
-	# 2. Check site config / site name
-	site_name = (getattr(frappe.local, "site", "") or "").lower()
-	if "connectfesttn.in" in site_name:
-		return "https://api.connectfesttn.in"
-	elif "mdqapps.online" in site_name:
-		return "https://connectfest.mdqapps.online"
-	elif "localhost" in site_name or "local" in site_name:
-		return "http://127.0.0.1:8080"
-
-	try:
-		site_url = (frappe.utils.get_url() or "").strip().rstrip("/")
-		if site_url:
-			if "localhost" in site_url or "127.0.0.1" in site_url:
-				return "http://127.0.0.1:8080"
-			elif "connectfesttn.in" in site_url:
-				return "https://api.connectfesttn.in"
-			elif "mdqapps.online" in site_url:
-				return "https://connectfest.mdqapps.online"
-			elif site_url.startswith("http"):
-				return site_url
-	except Exception:
-		pass
-
-	return "https://api.connectfesttn.in"
 
 
 def get_attendee_dashboard_url():
