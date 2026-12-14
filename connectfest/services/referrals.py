@@ -677,28 +677,28 @@ def check_referral_code_eligibility(raw_code, user_email="", user_mobile="", exc
 @handle_api_errors("ConnectFest Validate Referral Code Error")
 def validate_referral_code(**kwargs):
 	"""
-	Authenticated endpoint for an exhibitor to verify a referral code before confirming stall booking.
+	Public / Exhibitor endpoint to verify a referral code before registering or booking a stall.
+	Rate-limited by IP + identity to prevent code guessing.
 	"""
 	from connectfest.services.auth import resolve_authenticated_session_user
 
-	sess_user, _ = resolve_authenticated_session_user(**kwargs)
-	if not sess_user or sess_user == "Guest":
-		frappe.local.response["http_status_code"] = 401
-		return {
-			"status": "unauthorized",
-			"message": "Authentication required! Please log in to validate a referral code.",
-		}
-
 	data = extract_request_data(kwargs)
-	raw_code = extract_referral_code_from_data(data, kwargs) or safe_str(data.get("code") or kwargs.get("code")).upper()
-	user_mob = (
-		frappe.db.get_value("User", sess_user, "mobile_no")
-		or frappe.db.get_value("User", sess_user, "phone")
-		or frappe.db.get_value("ConnectFest Registration", {"email": sess_user}, "mobile_no")
-		or ""
-	)
+	sess_user, _ = resolve_authenticated_session_user(**kwargs)
+	is_logged_in = bool(sess_user and sess_user != "Guest")
 
-	is_ok, code, err_resp = check_referral_code_eligibility(raw_code, user_email=sess_user, user_mobile=user_mob)
+	raw_code = extract_referral_code_from_data(data, kwargs) or safe_str(data.get("code") or kwargs.get("code")).upper()
+	user_email = sess_user if is_logged_in else safe_str(data.get("email") or data.get("user_email") or kwargs.get("email")).lower()
+	user_mob = (
+		(
+			frappe.db.get_value("User", sess_user, "mobile_no")
+			or frappe.db.get_value("User", sess_user, "phone")
+			or frappe.db.get_value("ConnectFest Registration", {"email": sess_user}, "mobile_no")
+		)
+		if is_logged_in
+		else safe_str(data.get("mobile_no") or data.get("phone") or data.get("mobile") or kwargs.get("mobile_no"))
+	) or ""
+
+	is_ok, code, err_resp = check_referral_code_eligibility(raw_code, user_email=user_email, user_mobile=user_mob)
 	if not is_ok:
 		return err_resp
 
