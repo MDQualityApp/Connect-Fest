@@ -51,7 +51,9 @@ def fetch_report_data(filters=None):
 			ex_conds.append("LOWER(status) = %(st_filter)s")
 			ex_params["st_filter"] = status_filter.lower()
 		if search_query:
-			ex_conds.append("(LOWER(registration_id) LIKE %(q)s OR LOWER(full_name) LIKE %(q)s OR LOWER(company_name) LIKE %(q)s OR LOWER(email) LIKE %(q)s OR mobile_no LIKE %(q)s OR LOWER(stall_number) LIKE %(q)s)")
+			has_ref_col = frappe.db.has_column("ConnectFest Registration", "referral_code")
+			ref_search = " OR LOWER(IFNULL(referral_code, '')) LIKE %(q)s" if has_ref_col else ""
+			ex_conds.append(f"(LOWER(registration_id) LIKE %(q)s OR LOWER(full_name) LIKE %(q)s OR LOWER(company_name) LIKE %(q)s OR LOWER(email) LIKE %(q)s OR mobile_no LIKE %(q)s OR LOWER(stall_number) LIKE %(q)s{ref_search})")
 			ex_params["q"] = f"%{search_query}%"
 
 		ex_where = " AND ".join(ex_conds)

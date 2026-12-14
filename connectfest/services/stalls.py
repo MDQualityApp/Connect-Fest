@@ -1089,7 +1089,7 @@ def get_admin_dashboard_data(**kwargs):
 	Requires System Manager or Administrator privileges.
 	"""
 	from connectfest.services.auth import check_admin_permission
-	err = check_admin_permission("admin dashboard data")
+	err = check_admin_permission("admin dashboard data", **kwargs)
 	if err:
 		return err
 
@@ -1128,23 +1128,31 @@ def get_admin_dashboard_data(**kwargs):
 	paid_regs = frappe.get_all(
 		"ConnectFest Registration",
 		filters={"payment_status": "Paid"},
-		fields=["name", "amount", "payment_mode", "razorpay_payment_id", "stall_number"]
+		fields=["name", "registration_id", "amount", "payment_mode", "razorpay_payment_id", "stall_number"]
 	)
 	reg_by_stall = {r.stall_number: r for r in paid_regs if r.stall_number}
-	reg_by_id = {r.name: r for r in paid_regs}
+	reg_by_id = {}
+	for r in paid_regs:
+		reg_by_id[r.name] = r
+		if r.get("registration_id"):
+			reg_by_id[r.registration_id] = r
 
 	cash_revenue = 0.0
 	online_revenue = 0.0
+	referral_bookings_count = 0
 	accounted_regs = set()
 
 	for s in stalls:
 		if s.status == "Booked":
 			reg = reg_by_stall.get(s.stall_number) or (reg_by_id.get(s.booked_by_registration) if s.booked_by_registration else None)
 			if reg:
-				amt = flt(reg.amount) or flt(pricing.get(s.tier, s.price))
 				accounted_regs.add(reg.name)
 				pmode = (reg.payment_mode or "").strip().lower()
 				pay_id = (reg.razorpay_payment_id or "").strip()
+				if pmode == "referral" or pay_id.startswith("FREE-REF-"):
+					referral_bookings_count += 1
+					continue
+				amt = flt(reg.amount) or flt(pricing.get(s.tier, s.price))
 				if pmode in ("cash", "offline") or pay_id.startswith("CASH"):
 					cash_revenue += amt
 				else:
@@ -1154,9 +1162,12 @@ def get_admin_dashboard_data(**kwargs):
 
 	for r in paid_regs:
 		if r.name not in accounted_regs:
-			amt = flt(r.amount)
 			pmode = (r.payment_mode or "").strip().lower()
 			pay_id = (r.razorpay_payment_id or "").strip()
+			if pmode == "referral" or pay_id.startswith("FREE-REF-"):
+				referral_bookings_count += 1
+				continue
+			amt = flt(r.amount)
 			if pmode in ("cash", "offline") or pay_id.startswith("CASH"):
 				cash_revenue += amt
 			else:
@@ -1186,6 +1197,7 @@ def get_admin_dashboard_data(**kwargs):
 			"total_revenue": total_revenue,
 			"cash_revenue": cash_revenue,
 			"online_revenue": online_revenue,
+			"referral_bookings": referral_bookings_count,
 			"occupancy_rate": f"{(booked_stalls / total_stalls * 100):.1f}%" if total_stalls else "0%",
 		},
 		"visitor_stats": {
@@ -1214,7 +1226,7 @@ def admin_get_stalls(status=None, tier=None, search=None, page=1, limit=50, **kw
 	- Restricted to System Manager / Administrator.
 	"""
 	from connectfest.services.auth import check_admin_permission
-	err = check_admin_permission("admin stall inventory")
+	err = check_admin_permission("admin stall inventory", **kwargs)
 	if err:
 		return err
 
@@ -1270,10 +1282,13 @@ def admin_get_stalls(status=None, tier=None, search=None, page=1, limit=50, **kw
 	booked_regs = [s.booked_by_registration for s in stalls if s.booked_by_registration]
 	reg_details = {}
 	if booked_regs:
+		reg_sel_fields = ["registration_id", "payment_status", "payment_date", "payment_mode", "amount", "razorpay_payment_id", "razorpay_order_id", "industry", "segment"]
+		if frappe.db.has_column("ConnectFest Registration", "referral_code"):
+			reg_sel_fields.append("referral_code")
 		reg_list = frappe.get_all(
 			"ConnectFest Registration",
 			filters={"registration_id": ["in", booked_regs]},
-			fields=["registration_id", "payment_status", "payment_date", "payment_mode", "amount", "razorpay_payment_id", "razorpay_order_id", "industry", "segment"],
+			fields=reg_sel_fields,
 		)
 		for r in reg_list:
 			reg_details[r.registration_id] = r
@@ -1317,13 +1332,16 @@ def admin_get_stalls(status=None, tier=None, search=None, page=1, limit=50, **kw
 		elif s.status == "Booked":
 			total_booked += 1
 			r_item = reg_details.get(s.booked_by_registration) if s.booked_by_registration else None
-			amt = flt(r_item.get("amount") if r_item else s.price) or flt(s.price)
-			total_revenue += amt
 			pmode = ((r_item.get("payment_mode") or "") if r_item else "").strip().lower()
 			pay_id = ((r_item.get("razorpay_payment_id") or "") if r_item else "").strip()
+			if pmode == "referral" or pay_id.startswith("FREE-REF-"):
+				amt = 0.0
+			else:
+				amt = flt(r_item.get("amount") if r_item else s.price) or flt(s.price)
+			total_revenue += amt
 			if pmode in ("cash", "offline") or pay_id.startswith("CASH"):
 				cash_revenue += amt
-			else:
+			elif pmode != "referral" and not pay_id.startswith("FREE-REF-"):
 				online_revenue += amt
 		elif s.status == "Hold":
 			total_hold += 1
@@ -1334,6 +1352,8 @@ def admin_get_stalls(status=None, tier=None, search=None, page=1, limit=50, **kw
 		if s.booked_by_registration and s.booked_by_registration in reg_details:
 			r_info = reg_details[s.booked_by_registration]
 			s["payment_status"] = r_info.get("payment_status", "Paid")
+			s["payment_mode"] = r_info.get("payment_mode") or "Online"
+			s["referral_code"] = r_info.get("referral_code") or None
 			s["payment_date"] = str(r_info.get("payment_date") or "")
 			s["razorpay_payment_id"] = r_info.get("razorpay_payment_id")
 			s["industry"] = r_info.get("industry")

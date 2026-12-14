@@ -451,7 +451,7 @@ def _enrich_bni_members_with_stalls(member_rows):
 	reg_details_by_em, reg_details_by_mob = {}, {}
 	if emails or mobs:
 		extra_reg_cols = []
-		for col in ("utr_number", "payment_image", "remarks"):
+		for col in ("utr_number", "payment_image", "remarks", "referral_code"):
 			if frappe.db.has_column("ConnectFest Registration", col):
 				extra_reg_cols.append(col)
 		extra_sql = (", " + ", ".join(extra_reg_cols)) if extra_reg_cols else ""
@@ -502,14 +502,18 @@ def _enrich_bni_members_with_stalls(member_rows):
 			if not st_num or st_num in seen_stalls:
 				continue
 			seen_stalls.add(st_num)
-			r_utr = r.get("utr_number") or (r.get("razorpay_payment_id") if r.get("razorpay_payment_id") and not str(r.get("razorpay_payment_id")).startswith(("CASH-", "BLOCK-", "ONLINE-")) else None)
+			r_utr = r.get("utr_number") or (r.get("razorpay_payment_id") if r.get("razorpay_payment_id") and not str(r.get("razorpay_payment_id")).startswith(("CASH-", "BLOCK-", "ONLINE-", "FREE-REF-")) else None)
 			r_img = format_full_url(r.get("payment_image")) if r.get("payment_image") else None
 			r_rem = r.get("remarks") or None
+			r_ref_code = r.get("referral_code") or None
+			r_via_ref = bool(str(r.get("payment_mode") or "").lower() == "referral" or r_ref_code or str(r.get("razorpay_payment_id") or "").startswith("FREE-REF-"))
 			stalls_detail.append({
 				"registration_id": r.get("registration_id"),
 				"stall_number": st_num,
 				"payment_mode": r.get("payment_mode"),
 				"payment_status": r.get("payment_status"),
+				"booked_via_referral": r_via_ref,
+				"referral_code": r_ref_code,
 				"utr_number": r_utr,
 				"image": r_img,
 				"remarks": r_rem,
@@ -522,6 +526,8 @@ def _enrich_bni_members_with_stalls(member_rows):
 		m["stall_numbers"] = booked
 		m["blocked_stall_count"] = len(blocked)
 		m["blocked_stalls"] = blocked
+		m["booked_via_referral"] = any(bool(sd.get("booked_via_referral")) for sd in stalls_detail)
+		m["referral_code"] = next((sd.get("referral_code") for sd in stalls_detail if sd.get("referral_code")), None)
 		m["stalls"] = stalls_detail
 
 
@@ -573,6 +579,13 @@ def admin_get_bni_members(**kwargs):
 				continue
 		filtered.append(m)
 
+	ref_filter_raw = data.get("booked_via_referral") if data.get("booked_via_referral") is not None else data.get("referral_only")
+	has_ref_filter = ref_filter_raw is not None and str(ref_filter_raw).strip() != ""
+	if has_ref_filter:
+		target_ref = str(ref_filter_raw).strip().lower() in ("1", "true", "yes")
+		_enrich_bni_members_with_stalls(filtered)
+		filtered = [m for m in filtered if bool(m.get("booked_via_referral")) == target_ref]
+
 	total_count = len(filtered)
 	if limit > 0:
 		start = (page - 1) * limit
@@ -587,7 +600,8 @@ def admin_get_bni_members(**kwargs):
 		has_next = False
 		has_prev = False
 
-	_enrich_bni_members_with_stalls(paginated)
+	if not has_ref_filter:
+		_enrich_bni_members_with_stalls(paginated)
 
 	return {
 		"status": "success",

@@ -253,7 +253,7 @@ def register_stall(**kwargs):
 						"message": f"One user can only book one stall! You have already booked stall '{ex_st}'."
 					}
 
-				# If user has an existing Pending registration for this same stall, return it
+				# If user has an existing Pending registration for this same stall, apply referral_code if provided or return already_registered
 				pending_for_this = [
 					r for r in all_ex
 					if r.get("stall_number") == stall_number and r.get("payment_status") != "Paid"
@@ -261,6 +261,26 @@ def register_stall(**kwargs):
 				if pending_for_this:
 					p_rec = pending_for_this[0]
 					ensure_frappe_user(ex_email, p_rec.full_name or full_name, ex_mobile, role="Website User")
+					from connectfest.services.referrals import apply_referral_code, extract_referral_code_from_data
+					pending_ref_code = extract_referral_code_from_data(data, kwargs)
+					if pending_ref_code:
+						ref_kwargs = {k: v for k, v in kwargs.items() if k not in ("registration_id", "stall_number", "referral_code", "referal_code")}
+						ref_res = apply_referral_code(
+							registration_id=p_rec.get("registration_id") or p_rec.get("name"),
+							stall_number=stall_number,
+							referral_code=pending_ref_code,
+							_internal_verified_user=ex_email,
+							**ref_kwargs,
+						)
+						if ref_res.get("status") != "success":
+							return ref_res
+						try:
+							from connectfest.services.auth import generate_auth_token
+							ref_res["x_auth_token"] = generate_auth_token(ex_email, role_type="Exhibitor")
+							ref_res["logged_in"] = True
+						except Exception:
+							pass
+						return ref_res
 					return {
 						"status": "already_registered",
 						"message": f"A pending registration already exists for stall '{stall_number}'. Please log in to complete payment.",
@@ -428,6 +448,24 @@ def register_stall(**kwargs):
 				"message": "Cash payments can only be processed and recorded by Event Administration at the venue desk. Exhibitors must pay online via Razorpay."
 			}
 
+	# Pre-validate referral_code (if provided) BEFORE inserting a new registration record
+	from connectfest.services.referrals import check_referral_code_eligibility, extract_referral_code_from_data
+	pre_ref_code = extract_referral_code_from_data(data, kwargs)
+	if pre_ref_code:
+		if not stall_number:
+			frappe.local.response["http_status_code"] = 400
+			return {
+				"status": "error",
+				"message": "Stall Number (stall_number) is mandatory when registering with a referral code.",
+			}
+		is_ref_ok, _, ref_err = check_referral_code_eligibility(
+			pre_ref_code,
+			user_email=email,
+			user_mobile=mobile_no,
+		)
+		if not is_ref_ok:
+			return ref_err
+
 	has_stall_selected = bool(stall_number or stall_category)
 
 	# Optional Attendee Pass 1 Photo
@@ -551,6 +589,22 @@ def register_stall(**kwargs):
 			response_data["exhibitor_pass_url"] = format_full_url(exhibitor_pass_url)
 		if is_paid_stall and pass_2_name and pass_2_pass_url:
 			response_data["pass_2_pass_url"] = format_full_url(pass_2_pass_url)
+
+		from connectfest.services.referrals import apply_referral_code, extract_referral_code_from_data
+		ref_code = extract_referral_code_from_data(data, kwargs)
+		if ref_code and stall_number:
+			ref_kwargs = {k: v for k, v in kwargs.items() if k not in ("registration_id", "stall_number", "referral_code")}
+			ref_res = apply_referral_code(
+				registration_id=actual_reg_id,
+				stall_number=stall_number,
+				referral_code=ref_code,
+				_internal_verified_user=email,
+				**ref_kwargs,
+			)
+			if ref_res.get("status") != "success":
+				return ref_res
+			response_data.update(ref_res)
+			return response_data
 
 		if create_order and stall_number:
 			from connectfest.services.payments import create_razorpay_order
@@ -1092,6 +1146,25 @@ def select_stall(registration_id=None, stall_number=None, **kwargs):
 					broadcast_stall_update(old_stall, "Available")
 				except Exception:
 					pass
+
+	from connectfest.services.referrals import apply_referral_code, check_referral_code_eligibility, extract_referral_code_from_data
+	ref_code = extract_referral_code_from_data(data, kwargs)
+	if ref_code:
+		is_ref_ok, _, ref_err = check_referral_code_eligibility(
+			ref_code,
+			user_email=user_email or record.get("email"),
+			user_mobile=user_mobile or record.get("mobile_no"),
+			exclude_reg_id=reg_id,
+		)
+		if not is_ref_ok:
+			return ref_err
+		ref_kwargs = {k: v for k, v in kwargs.items() if k not in ("registration_id", "stall_number", "referral_code", "referal_code")}
+		return apply_referral_code(
+			registration_id=reg_id,
+			stall_number=stall_num,
+			referral_code=ref_code,
+			**ref_kwargs,
+		)
 
 	from connectfest.services.bni_members import calculate_stall_price_for_user
 	price_info = calculate_stall_price_for_user(

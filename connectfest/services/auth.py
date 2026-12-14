@@ -183,6 +183,8 @@ CONNECTFEST_MODULE_ROLES = {
 	"terms": "ConnectFest Terms Admin",
 	"dashboard": "ConnectFest Dashboard Admin",
 	"user_directory": "ConnectFest User Directory Admin",
+	"referral": "ConnectFest Referral Admin",
+	"stall_leads": "ConnectFest Stall Leads Viewer",
 }
 
 CONNECTFEST_SCANNER_ROLES = {
@@ -202,6 +204,8 @@ CONNECTFEST_ROLE_LABELS = {
 	"ConnectFest Terms Admin": "Terms & Conditions Admin (CRUD)",
 	"ConnectFest Dashboard Admin": "Dashboard Admin",
 	"ConnectFest User Directory Admin": "User Directory Admin",
+	"ConnectFest Referral Admin": "Referral Code Admin",
+	"ConnectFest Stall Leads Viewer": "Stall Leads Viewer (GET)",
 	"ConnectFest Exhibitor Scanner": "Exhibitor Pass Scanner",
 	"ConnectFest Visitor Scanner": "Visitor Pass Scanner",
 	"ConnectFest Event Scanner": "BNI Event Pass Scanner",
@@ -218,6 +222,8 @@ CONNECTFEST_ALL_MANAGED_ROLES = (
 	"ConnectFest Terms Admin",
 	"ConnectFest Dashboard Admin",
 	"ConnectFest User Directory Admin",
+	"ConnectFest Referral Admin",
+	"ConnectFest Stall Leads Viewer",
 	"ConnectFest Exhibitor Scanner",
 	"ConnectFest Visitor Scanner",
 	"ConnectFest Event Scanner",
@@ -275,6 +281,26 @@ ROLE_ALIASES = {
 	"directory": "ConnectFest User Directory Admin",
 	"user_directory_admin": "ConnectFest User Directory Admin",
 	"connectfest_user_directory_admin": "ConnectFest User Directory Admin",
+	# Referral Code Generation
+	"referral": "ConnectFest Referral Admin",
+	"referral_code": "ConnectFest Referral Admin",
+	"referal": "ConnectFest Referral Admin",
+	"referal_code": "ConnectFest Referral Admin",
+	"referral_admin": "ConnectFest Referral Admin",
+	"referal_admin": "ConnectFest Referral Admin",
+	"referral_code_generate": "ConnectFest Referral Admin",
+	"referal_code_generate": "ConnectFest Referral Admin",
+	"connectfest_referral_admin": "ConnectFest Referral Admin",
+	# Stall Leads Viewer (GET-only)
+	"stall_leads": "ConnectFest Stall Leads Viewer",
+	"stall_lead": "ConnectFest Stall Leads Viewer",
+	"leads": "ConnectFest Stall Leads Viewer",
+	"lead": "ConnectFest Stall Leads Viewer",
+	"visitor_leads": "ConnectFest Stall Leads Viewer",
+	"stall_leads_view": "ConnectFest Stall Leads Viewer",
+	"leads_view": "ConnectFest Stall Leads Viewer",
+	"stall_leads_viewer": "ConnectFest Stall Leads Viewer",
+	"connectfest_stall_leads_viewer": "ConnectFest Stall Leads Viewer",
 	# Pass Scanners
 	"exhibitor": "ConnectFest Exhibitor Scanner",
 	"exhibitor_scan": "ConnectFest Exhibitor Scanner",
@@ -320,6 +346,8 @@ ROLE_TO_ACCESS_KEY = {
 	"ConnectFest Terms Admin": "terms",
 	"ConnectFest Dashboard Admin": "dashboard",
 	"ConnectFest User Directory Admin": "user_directory",
+	"ConnectFest Referral Admin": "referral",
+	"ConnectFest Stall Leads Viewer": "stall_leads",
 	"ConnectFest Exhibitor Scanner": "exhibitor_scanner",
 	"ConnectFest Visitor Scanner": "visitor_scanner",
 	"ConnectFest Event Scanner": "event_scanner",
@@ -366,8 +394,13 @@ RESOURCE_MODULE_MAP = {
 	"user status controls": "user_directory",
 	"user details access": "user_directory",
 	"scanner users directory": "user_directory",
-	# Export Reports (Super Admin + all Sub-Admin module roles)
-	"export bookings report": tuple(CONNECTFEST_MODULE_ROLES.keys()),
+	# Export Reports (Super Admin + all Admin Panel Sub-Admin module roles, excluding attendee referral delegation)
+	"export bookings report": tuple(k for k in CONNECTFEST_MODULE_ROLES if k not in ("referral", "stall_leads")),
+	# Referral Code Generation & View
+	"referral code generation": "referral",
+	"referral code view": "referral",
+	# Stall Leads (GET-only view of all exhibitor captured leads)
+	"stall leads view": "stall_leads",
 }
 
 
@@ -532,6 +565,19 @@ def normalize_connectfest_roles(raw_roles=None, data=None, **kwargs):
 		"user_dir": "ConnectFest User Directory Admin",
 		"directory": "ConnectFest User Directory Admin",
 		"user_directory_access": "ConnectFest User Directory Admin",
+		"referral": "ConnectFest Referral Admin",
+		"referral_code": "ConnectFest Referral Admin",
+		"referal": "ConnectFest Referral Admin",
+		"referal_code": "ConnectFest Referral Admin",
+		"referral_access": "ConnectFest Referral Admin",
+		"referal_access": "ConnectFest Referral Admin",
+		"referral_code_generate": "ConnectFest Referral Admin",
+		"referal_code_generate": "ConnectFest Referral Admin",
+		"stall_leads": "ConnectFest Stall Leads Viewer",
+		"stall_lead": "ConnectFest Stall Leads Viewer",
+		"leads": "ConnectFest Stall Leads Viewer",
+		"leads_access": "ConnectFest Stall Leads Viewer",
+		"stall_leads_access": "ConnectFest Stall Leads Viewer",
 		"exhibitor_scanner": "ConnectFest Exhibitor Scanner",
 		"scan_exhibitor": "ConnectFest Exhibitor Scanner",
 		"exhibitor_scan": "ConnectFest Exhibitor Scanner",
@@ -662,7 +708,7 @@ def _summarize_roles_fast(raw_roles, super_admin_override=None):
 		access_keys.append("tier_pricing")
 
 	role_labels = [CONNECTFEST_ROLE_LABELS.get(r, r) for r in clean_roles]
-	is_sub_admin = (not super_admin) and any(r in role_set for r in CONNECTFEST_MODULE_ROLES.values())
+	is_sub_admin = (not super_admin) and any(r in role_set for k, r in CONNECTFEST_MODULE_ROLES.items() if k != "referral")
 
 	permissions = {
 		"gallery": "gallery" in modules_allowed,
@@ -673,6 +719,8 @@ def _summarize_roles_fast(raw_roles, super_admin_override=None):
 		"terms": "terms" in modules_allowed,
 		"dashboard": "dashboard" in modules_allowed,
 		"user_directory": "user_directory" in modules_allowed,
+		"referral": "referral" in modules_allowed,
+		"stall_leads": "stall_leads" in modules_allowed,
 		"exhibitor_scanner": "exhibitor" in scanner_scopes,
 		"visitor_scanner": "visitor" in scanner_scopes,
 		"event_scanner": "event" in scanner_scopes,
@@ -1590,7 +1638,8 @@ def get_current_user_profile(**kwargs):
 
 	# Fetch all stall booking details (Exhibitor)
 	has_exh_pass_col = frappe.db.has_column("ConnectFest Registration", "exhibitor_pass_url") if hasattr(frappe, "db") and frappe.db else True
-	exh_pass_col_sql = ", exhibitor_pass_url, pass_2_pass_url" if has_exh_pass_col else ""
+	has_ref_col = frappe.db.has_column("ConnectFest Registration", "referral_code") if hasattr(frappe, "db") and frappe.db else False
+	exh_pass_col_sql = (", exhibitor_pass_url, pass_2_pass_url" if has_exh_pass_col else "") + (", referral_code" if has_ref_col else "")
 	stalls_raw = frappe.db.sql(f"""
 		SELECT name, registration_id, full_name, company_name, company_logo, location,
 		       is_bni_member, region_name, chapter_name, industry, segment, source_of_info,
@@ -1773,6 +1822,7 @@ def get_current_user_profile(**kwargs):
 			"amount": flt(sb.amount),
 			"payment_status": sb.payment_status or "Pending",
 			"payment_mode": pay_mode,
+			"referral_code": sb.get("referral_code") or None,
 			"has_paid": is_paid,
 			"has_selected_stall": True,
 			"next_action": "view_badge" if is_paid else "proceed_to_payment",
@@ -2036,6 +2086,8 @@ def get_current_user_profile(**kwargs):
 		"is_sub_admin": perm_summary["is_sub_admin"],
 		"has_admin_access": perm_summary["has_admin_access"],
 		"is_scanner": perm_summary["is_scanner"],
+		"referral_code_generate": bool(is_admin or perm_summary["permissions"].get("referral")),
+		"can_scan_leads": bool(any(s.get("has_paid") and s.get("stall_number") for s in stalls)),
 
 		# Business / Attendee Profile
 		"company_name": company_name or (visitor_passes[0]["company_name"] if visitor_passes else ""),
@@ -2832,6 +2884,8 @@ def admin_update_user(
 				"bni", "bni_member", "bni_members", "bni_access", "bni_member_access",
 				"cnr", "crn", "cnr_member", "crn_member", "cnr_access", "crn_access",
 				"terms", "terms_and_conditions", "terms_access",
+				"referral", "referral_code", "referal", "referal_code", "referral_access", "referal_access", "referral_code_generate", "referal_code_generate",
+				"stall_leads", "stall_lead", "leads", "leads_access", "stall_leads_access",
 				"exhibitor_scanner", "visitor_scanner", "event_scanner", "gate_scanner",
 			))
 		)
@@ -3009,6 +3063,18 @@ def admin_get_roles(**kwargs):
 				"label": "User Directory Admin",
 				"description": "View, enable/disable users and access user directory.",
 			},
+			{
+				"key": "referral",
+				"role": "ConnectFest Referral Admin",
+				"label": "Referral Code Admin",
+				"description": "Can generate and view referral codes for free stall booking.",
+			},
+			{
+				"key": "stall_leads",
+				"role": "ConnectFest Stall Leads Viewer",
+				"label": "Stall Leads Viewer (GET)",
+				"description": "Read-only GET access to view all exhibitor-captured stall leads and remarks.",
+			},
 		],
 	}
 
@@ -3183,9 +3249,20 @@ def admin_toggle_user_status(user_email=None, mobile_no=None, enabled=None, **kw
 			return err
 
 		data = extract_request_data(kwargs)
+		is_delete = parse_boolean(data.get("delete", 0)) or parse_boolean(data.get("is_delete", 0))
+		if is_delete and (
+			data.get("emails")
+			or data.get("user_emails")
+			or data.get("users")
+			or data.get("mobile_numbers")
+			or kwargs.get("emails")
+			or kwargs.get("users")
+			or kwargs.get("mobile_numbers")
+		):
+			return admin_delete_user(**kwargs)
+
 		target_email = (user_email or data.get("user_email") or data.get("email") or "").strip().lower()
 		target_mob = (mobile_no or data.get("mobile_no") or data.get("phone") or "").strip()
-		is_delete = parse_boolean(data.get("delete", 0)) or parse_boolean(data.get("is_delete", 0))
 
 		raw_enabled = enabled if enabled is not None else data.get("enabled")
 		if raw_enabled is None:
@@ -3319,6 +3396,109 @@ def admin_toggle_user_status(user_email=None, mobile_no=None, enabled=None, **kw
 		}
 	except Exception as e:
 		return log_and_return_error("ConnectFest Toggle User Error", e)
+
+
+def admin_grant_referral_access(email=None, user_email=None, mobile_no=None, full_name=None, enable=None, **kwargs):
+	"""
+	Super Admin API to grant or revoke referral code generation privilege ('ConnectFest Referral Admin')
+	to an existing attendee or user by email or mobile_no.
+	"""
+	try:
+		err = check_admin_permission("referral access delegation", **kwargs)
+		if err:
+			return err
+
+		data = extract_request_data(kwargs)
+		target_email = (
+			(email if isinstance(email, str) else None)
+			or (user_email if isinstance(user_email, str) else None)
+			or data.get("email")
+			or data.get("user_email")
+			or data.get("user")
+			or ""
+		).strip().lower()
+		target_mob = (
+			(mobile_no if isinstance(mobile_no, str) else None)
+			or data.get("mobile_no")
+			or data.get("phone")
+			or data.get("mobile")
+			or ""
+		).strip()
+
+		raw_en = enable if enable is not None else (
+			data.get("enable") if "enable" in data else (
+				data.get("enabled") if "enabled" in data else data.get("referral_code_generate")
+			)
+		)
+		if raw_en is None:
+			new_en = 1
+		else:
+			new_en = 1 if _truthy_flag(raw_en) else 0
+
+		if not target_email and target_mob:
+			target_email = (
+				frappe.db.get_value("ConnectFest Registration", {"mobile_no": target_mob}, "email")
+				or frappe.db.get_value("ConnectFest Visitor Registration", {"mobile_no": target_mob}, "email")
+				or frappe.db.get_value("ConnectFest BNI Event Registration", {"mobile_no": target_mob}, "email")
+				or frappe.db.get_value("ConnectFest CNR Member", {"mobile_no": target_mob}, "email")
+				or frappe.db.get_value("User", {"mobile_no": target_mob}, "name")
+				or frappe.db.get_value("User", {"phone": target_mob}, "name")
+				or ""
+			).strip().lower()
+
+		if not target_email:
+			frappe.local.response["http_status_code"] = 400
+			return {"status": "error", "message": "Valid email or registered mobile_no is required."}
+
+		target_name = _resolve_user_doc_name(target_email) or target_email
+		if target_name in ("Administrator", "Guest"):
+			frappe.local.response["http_status_code"] = 403
+			return {"status": "forbidden", "message": "System core accounts cannot be modified via this API."}
+
+		if not frappe.db.exists("User", target_name):
+			# Check if attendee exists in ConnectFest tables before creating User
+			reg_fn = (
+				(full_name if isinstance(full_name, str) else None)
+				or data.get("full_name")
+				or frappe.db.get_value("ConnectFest Registration", {"email": target_email}, "full_name")
+				or frappe.db.get_value("ConnectFest Visitor Registration", {"email": target_email}, "full_name")
+				or frappe.db.get_value("ConnectFest BNI Event Registration", {"email": target_email}, "full_name")
+				or frappe.db.get_value("ConnectFest CNR Member", {"email": target_email}, "member_name")
+			)
+			if not reg_fn:
+				frappe.local.response["http_status_code"] = 404
+				return {"status": "error", "message": f"User '{target_email}' not found."}
+			ensure_frappe_user(target_email, reg_fn, target_mob, role="Website User")
+			target_name = _resolve_user_doc_name(target_email) or target_email
+
+		ensure_connectfest_roles(["ConnectFest Referral Admin"])
+		user_doc = frappe.get_doc("User", target_name)
+		current_roles = [r.role for r in (user_doc.roles or []) if r.role not in ("All", "Guest")]
+
+		if new_en:
+			if "ConnectFest Referral Admin" not in current_roles:
+				current_roles.append("ConnectFest Referral Admin")
+		else:
+			current_roles = [r for r in current_roles if r != "ConnectFest Referral Admin"]
+			if not current_roles:
+				current_roles = ["Website User"]
+
+		_apply_user_roles_and_cache(user_doc, current_roles)
+		user_doc.flags.ignore_permissions = True
+		user_doc.save(ignore_permissions=True)
+		frappe.clear_cache(user=target_name)
+		frappe.db.commit()
+
+		perm_summary = get_user_permissions_summary(target_name)
+		return {
+			"status": "success",
+			"message": f"Referral code generation access {'granted to' if new_en else 'revoked from'} {target_name}.",
+			"user": target_name,
+			"referral_code_generate": bool(new_en or is_admin_user(target_name)),
+			**perm_summary,
+		}
+	except Exception as e:
+		return log_and_return_error("ConnectFest Grant Referral Access Error", e)
 
 
 def admin_grant_scanner_access(email=None, user_email=None, mobile_no=None, full_name=None, enable=None, **kwargs):
@@ -3654,16 +3834,20 @@ def admin_get_all_users(**kwargs):
 	limit = 0 if str(raw_limit).lower() in ("all", "0") else min(500, max(1, cint(raw_limit)))
 
 	# 1. Fetch all Exhibitor registrations
+	has_reg_ref_col = frappe.db.has_column("ConnectFest Registration", "referral_code")
+	reg_fields = [
+		"registration_id", "full_name", "email", "mobile_no", "company_name",
+		"company_logo", "location", "is_bni_member", "region_name", "chapter_name",
+		"industry", "segment", "source_of_info", "stall_number", "stall_category",
+		"amount", "payment_status", "payment_mode", "razorpay_order_id",
+		"razorpay_payment_id", "payment_date", "status", "creation", "modified",
+		"bill", "gst"
+	]
+	if has_reg_ref_col:
+		reg_fields.append("referral_code")
 	exhibitor_records = frappe.get_all(
 		"ConnectFest Registration",
-		fields=[
-			"registration_id", "full_name", "email", "mobile_no", "company_name",
-			"company_logo", "location", "is_bni_member", "region_name", "chapter_name",
-			"industry", "segment", "source_of_info", "stall_number", "stall_category",
-			"amount", "payment_status", "payment_mode", "razorpay_order_id",
-			"razorpay_payment_id", "payment_date", "status", "creation", "modified",
-			"bill", "gst"
-		],
+		fields=reg_fields,
 		order_by="creation desc",
 		limit_page_length=0
 	)
@@ -3804,6 +3988,7 @@ def admin_get_all_users(**kwargs):
 					"amount": flt(r.amount),
 					"payment_status": r.payment_status or "Pending",
 					"payment_mode": r.get("payment_mode") or ("Cash" if (r.get("razorpay_payment_id") or "").startswith("CASH") else "Online"),
+					"referral_code": r.get("referral_code") or None,
 					"payment_date": str(r.payment_date or ""),
 					"status": r.status or "Registered",
 					"bill": r.get("bill") or "",
@@ -3838,6 +4023,8 @@ def admin_get_all_users(**kwargs):
 				"amount": total_stall_amount,
 				"payment_status": latest_ex.payment_status or "Pending",
 				"payment_mode": latest_ex.get("payment_mode") or ("Cash" if (latest_ex.get("razorpay_payment_id") or "").startswith("CASH") else "Online"),
+				"referral_code": next((r.get("referral_code") for r in ex_list if r.get("referral_code")), None),
+				"booked_via_referral": bool(any((r.get("payment_mode") == "Referral" or r.get("referral_code")) for r in ex_list)),
 				"payment_date": str(latest_ex.payment_date or ""),
 				"status": latest_ex.status or "Registered",
 				"total_stalls": len(ex_list),
@@ -3893,6 +4080,8 @@ def admin_get_all_users(**kwargs):
 			"source_of_info": primary_source,
 			"payment_mode": primary_pay_mode,
 			"payment_status": (ex_doc.payment_status if ex_doc else None),
+			"booked_via_referral": bool(any((r.get("payment_mode") == "Referral" or r.get("referral_code")) for r in ex_list)),
+			"referral_code": next((r.get("referral_code") for r in ex_list if r.get("referral_code")), None),
 			"stall_count": len(ex_list),
 			"stall_numbers": all_user_stalls,
 			"stall_number": (", ".join(all_user_stalls)) if all_user_stalls else (ex_doc.stall_number if ex_doc else None),
@@ -3910,6 +4099,7 @@ def admin_get_all_users(**kwargs):
 			"permissions": perm_summary["permissions"],
 			"is_sub_admin": is_sub_admin,
 			"is_scanner": is_scanner_acc,
+			"referral_code_generate": bool(is_admin or perm_summary["permissions"].get("referral")),
 			"creation": creation,
 			"last_login": last_login,
 			"exhibitor_details": exhibitor_info,
@@ -3925,6 +4115,7 @@ def admin_get_all_users(**kwargs):
 	total_sub_admins = sum(1 for u in unified_users if u.get("is_sub_admin"))
 	total_scanners = sum(1 for u in unified_users if u.get("is_scanner"))
 	total_bni = sum(1 for u in unified_users if u.get("is_bni_member"))
+	total_referral_bookings = sum(1 for u in unified_users if u.get("booked_via_referral"))
 	active_count = sum(1 for u in unified_users if u["enabled"] == 1)
 	disabled_count = sum(1 for u in unified_users if u["enabled"] == 0)
 
@@ -3981,6 +4172,12 @@ def admin_get_all_users(**kwargs):
 		target_bni = b_val in ("1", "true", "yes")
 		filtered_users = [u for u in filtered_users if bool(u.get("is_bni_member")) == target_bni]
 
+	# 5b. Referral Booking Filter
+	ref_only_raw = data.get("booked_via_referral") if data.get("booked_via_referral") is not None else data.get("referral_only")
+	if ref_only_raw is not None and str(ref_only_raw).strip() != "":
+		target_ref = str(ref_only_raw).strip().lower() in ("1", "true", "yes")
+		filtered_users = [u for u in filtered_users if bool(u.get("booked_via_referral")) == target_ref]
+
 	# 6. Search Filter
 	if search_query:
 		q = search_query.lower()
@@ -3998,6 +4195,7 @@ def admin_get_all_users(**kwargs):
 				or q in (u.get("segment") or "").lower()
 				or q in (u.get("source_of_info") or "").lower()
 				or q in (u.get("payment_mode") or "").lower()
+				or q in (u.get("referral_code") or "").lower()
 				or any(q in st.lower() for st in u.get("stall_numbers", []))
 				or (u.get("stall_number") and q in u["stall_number"].lower())
 				or (u.get("visitor_details") and q in (u["visitor_details"].get("pass_code") or "").lower())
@@ -4030,6 +4228,7 @@ def admin_get_all_users(**kwargs):
 			"total_sub_admins": total_sub_admins,
 			"total_scanners": total_scanners,
 			"total_bni_members": total_bni,
+			"total_referral_bookings": total_referral_bookings,
 			"active_users": active_count,
 			"disabled_users": disabled_count,
 		},
@@ -4855,55 +5054,175 @@ def on_user_trash(doc, method=None):
 @handle_api_errors("ConnectFest Admin Delete User Error")
 def admin_delete_user(**kwargs):
 	"""
-	Admin API: Complete user deletion with automatic cascade cleanup.
-	Deletes:
-	- Frappe User account
-	- All exhibitor registrations for this email/phone
-	- All visitor registrations for this email/phone
-	- Releases all booked stalls back to 'Available'
+	Admin API: Complete single or bulk user deletion with automatic cascade cleanup.
+	Accepts single email/mobile_no OR bulk lists (emails, user_emails, users, mobile_numbers, or comma-separated).
 	"""
-	err = check_admin_permission("delete user")
+	err = check_admin_permission("delete user", **kwargs)
 	if err:
 		return err
 
 	data = extract_request_data(kwargs)
-	target_user = (data.get("email") or data.get("user_email") or data.get("user") or data.get("user_id") or data.get("name") or "").strip().lower()
-	mobile_no = (data.get("mobile_no") or data.get("phone") or "").strip()
+	sess_user, _ = resolve_authenticated_session_user(**kwargs)
+	resolved_sess = (_resolve_user_doc_name(sess_user) or sess_user or "").strip().lower()
 
-	if not target_user and not mobile_no:
+	raw_bulk_emails = (
+		data.get("emails")
+		or data.get("user_emails")
+		or data.get("users")
+		or kwargs.get("emails")
+		or kwargs.get("user_emails")
+		or kwargs.get("users")
+	)
+	raw_bulk_mobs = (
+		data.get("mobile_numbers")
+		or data.get("mobiles")
+		or data.get("phones")
+		or kwargs.get("mobile_numbers")
+	)
+	raw_single_email = (data.get("email") or data.get("user_email") or data.get("user") or data.get("user_id") or data.get("name") or "")
+	raw_single_mob = (data.get("mobile_no") or data.get("phone") or "")
+
+	targets = []
+	seen_keys = set()
+
+	def _add_target(em_val="", mob_val=""):
+		em = str(em_val or "").strip().lower()
+		mob = str(mob_val or "").strip()
+		if not em and not mob:
+			return
+		key = f"e:{em}|m:{mob}"
+		if key not in seen_keys:
+			seen_keys.add(key)
+			targets.append((em, mob))
+
+	if raw_bulk_emails:
+		items = raw_bulk_emails if isinstance(raw_bulk_emails, (list, tuple)) else str(raw_bulk_emails).split(",")
+		for item in items:
+			if isinstance(item, dict):
+				_add_target(item.get("email") or item.get("user_email") or item.get("user"), item.get("mobile_no") or item.get("phone"))
+			else:
+				s = str(item or "").strip()
+				if "@" in s or (s and not any(ch.isdigit() for ch in s)):
+					_add_target(em_val=s)
+				elif s:
+					_add_target(mob_val=s)
+
+	if raw_bulk_mobs:
+		items = raw_bulk_mobs if isinstance(raw_bulk_mobs, (list, tuple)) else str(raw_bulk_mobs).split(",")
+		for item in items:
+			if isinstance(item, dict):
+				_add_target(item.get("email") or item.get("user_email"), item.get("mobile_no") or item.get("phone"))
+			else:
+				_add_target(mob_val=str(item or "").strip())
+
+	if not targets:
+		if isinstance(raw_single_email, (list, tuple)) or "," in str(raw_single_email):
+			items = raw_single_email if isinstance(raw_single_email, (list, tuple)) else str(raw_single_email).split(",")
+			for item in items:
+				_add_target(em_val=item)
+		elif isinstance(raw_single_mob, (list, tuple)) or "," in str(raw_single_mob):
+			items = raw_single_mob if isinstance(raw_single_mob, (list, tuple)) else str(raw_single_mob).split(",")
+			for item in items:
+				_add_target(mob_val=item)
+		else:
+			_add_target(em_val=raw_single_email, mob_val=raw_single_mob)
+
+	if not targets:
 		frappe.local.response["http_status_code"] = 400
-		return {"status": "error", "message": "User email or mobile number is required for deletion."}
+		return {"status": "error", "message": "User email(s) or mobile number(s) required for deletion."}
 
-	if target_user in ("administrator", "guest"):
-		frappe.local.response["http_status_code"] = 403
-		return {"status": "error", "message": "System user accounts cannot be deleted!"}
+	is_single = (
+		len(targets) == 1
+		and not raw_bulk_emails
+		and not raw_bulk_mobs
+		and not isinstance(raw_single_email, (list, tuple))
+		and not isinstance(raw_single_mob, (list, tuple))
+		and "," not in str(raw_single_email)
+		and "," not in str(raw_single_mob)
+	)
 
-	resolved_user = _resolve_user_doc_name(target_user) if target_user else None
+	deleted_users = []
+	skipped_users = []
+	not_found = []
+	all_released_stalls = []
+	total_ex = 0
+	total_vis = 0
+	total_bni = 0
 
-	# Resolve mobile_no before deleting User doc
-	if resolved_user and frappe.db.exists("User", resolved_user) and not mobile_no:
-		mobile_no = (frappe.db.get_value("User", resolved_user, "mobile_no") or frappe.db.get_value("User", resolved_user, "phone") or "").strip()
+	for t_email, t_mob in targets:
+		if not t_email and t_mob:
+			t_email = (
+				frappe.db.get_value("ConnectFest Registration", {"mobile_no": t_mob}, "email")
+				or frappe.db.get_value("ConnectFest Visitor Registration", {"mobile_no": t_mob}, "email")
+				or frappe.db.get_value("ConnectFest BNI Event Registration", {"mobile_no": t_mob}, "email")
+				or frappe.db.get_value("User", {"mobile_no": t_mob}, "name")
+				or frappe.db.get_value("User", {"phone": t_mob}, "name")
+				or ""
+			).strip().lower()
 
-	# Cascade cleanup registrations & stalls BEFORE delete_doc (so counts & released_stalls are returned accurately even if on_user_trash hook runs)
-	cleanup_res = cleanup_user_registrations_and_stalls(user_email=target_user or resolved_user, user_mobile=mobile_no)
+		if t_email in ("administrator", "guest"):
+			if is_single:
+				frappe.local.response["http_status_code"] = 403
+				return {"status": "error", "message": "System user accounts cannot be deleted!"}
+			skipped_users.append({"target": t_email or t_mob, "reason": "System core account"})
+			continue
 
-	user_deleted = False
-	if resolved_user and frappe.db.exists("User", resolved_user):
-		revoke_auth_token(user=resolved_user)
-		_sync_user_scanner_cache(resolved_user, [])
-		frappe.delete_doc("User", resolved_user, ignore_permissions=True, force=True)
-		user_deleted = True
+		resolved_user = _resolve_user_doc_name(t_email) if t_email else None
+		if resolved_user and resolved_sess and resolved_user.lower() == resolved_sess:
+			if is_single:
+				frappe.local.response["http_status_code"] = 400
+				return {"status": "error", "message": "You cannot delete your own account."}
+			skipped_users.append({"target": t_email, "reason": "Cannot delete own account"})
+			continue
+
+		if resolved_user and frappe.db.exists("User", resolved_user) and not t_mob:
+			t_mob = (frappe.db.get_value("User", resolved_user, "mobile_no") or frappe.db.get_value("User", resolved_user, "phone") or "").strip()
+
+		cleanup_res = cleanup_user_registrations_and_stalls(user_email=t_email or resolved_user, user_mobile=t_mob)
+
+		user_deleted = False
+		if resolved_user and frappe.db.exists("User", resolved_user):
+			revoke_auth_token(user=resolved_user)
+			_sync_user_scanner_cache(resolved_user, [])
+			frappe.delete_doc("User", resolved_user, ignore_permissions=True, force=True)
+			user_deleted = True
+
+		any_deleted = bool(user_deleted or cleanup_res["deleted_exhibitors"] or cleanup_res["deleted_visitors"] or cleanup_res.get("deleted_bni_events"))
+		if any_deleted:
+			deleted_users.append(t_email or resolved_user or t_mob)
+			total_ex += cleanup_res["deleted_exhibitors"]
+			total_vis += cleanup_res["deleted_visitors"]
+			total_bni += cleanup_res.get("deleted_bni_events", 0)
+			for st in cleanup_res["released_stalls"]:
+				if st not in all_released_stalls:
+					all_released_stalls.append(st)
+		else:
+			not_found.append(t_email or t_mob)
+
+		if is_single:
+			frappe.db.commit()
+			return {
+				"status": "success",
+				"message": f"User '{t_email or t_mob}' and all associated bookings have been successfully deleted.",
+				"user": t_email or resolved_user,
+				"user_account_deleted": user_deleted,
+				"exhibitors_deleted": cleanup_res["deleted_exhibitors"],
+				"visitors_deleted": cleanup_res["deleted_visitors"],
+				"bni_events_deleted": cleanup_res.get("deleted_bni_events", 0),
+				"released_stalls": cleanup_res["released_stalls"],
+			}
 
 	frappe.db.commit()
-
 	return {
 		"status": "success",
-		"message": f"User '{target_user or mobile_no}' and all associated bookings have been successfully deleted.",
-		"user": target_user or resolved_user,
-		"user_account_deleted": user_deleted,
-		"exhibitors_deleted": cleanup_res["deleted_exhibitors"],
-		"visitors_deleted": cleanup_res["deleted_visitors"],
-		"bni_events_deleted": cleanup_res.get("deleted_bni_events", 0),
-		"released_stalls": cleanup_res["released_stalls"],
+		"message": f"Successfully deleted {len(deleted_users)} user(s) and their associated bookings.",
+		"deleted_count": len(deleted_users),
+		"deleted_users": deleted_users,
+		"exhibitors_deleted": total_ex,
+		"visitors_deleted": total_vis,
+		"bni_events_deleted": total_bni,
+		"released_stalls": all_released_stalls,
+		"skipped_users": skipped_users,
+		"not_found": not_found,
 	}
 

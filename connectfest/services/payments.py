@@ -503,6 +503,18 @@ def create_razorpay_order(registration_id=None, stall_number=None, stall_categor
 		frappe.local.response["http_status_code"] = 404
 		return {"status": "error", "message": f"Stall '{stall_num}' does not exist in ConnectFest inventory"}
 
+	# Referral Code Free Booking Hook (only runs when referral_code / referal_code is passed; zero change otherwise)
+	from connectfest.services.referrals import apply_referral_code, extract_referral_code_from_data
+	ref_code = extract_referral_code_from_data(data, kwargs)
+	if ref_code:
+		ref_kwargs = {k: v for k, v in kwargs.items() if k not in ("registration_id", "stall_number", "referral_code", "is_internal", "skip_auth")}
+		return apply_referral_code(
+			registration_id=reg_id,
+			stall_number=stall_num,
+			referral_code=ref_code,
+			**ref_kwargs,
+		)
+
 	stall_doc = frappe.get_doc("ConnectFest Stall", stall_num)
 
 	# Strict CNR check when admin restriction is enabled or for corner stalls
@@ -1311,6 +1323,46 @@ def preview_payment(**kwargs):
 	if hasattr(frappe, "response") and isinstance(frappe.response, dict) and "_server_messages" in frappe.response:
 		del frappe.response["_server_messages"]
 
+	pricing_payload = {
+		"base_amount": base_amount,
+		"original_tier_price": pricing["original_price"],
+		"is_bni_member": pricing["is_bni_member"],
+		"non_bni_extra_percentage": pricing["non_bni_extra_percentage"],
+		"surcharge_amount": pricing["surcharge_amount"],
+		"gst_percent": gst_pct,
+		"tax_amount": tax_amount,
+		"total_amount": total_amount,
+		"currency": "INR",
+		"amount_in_paise": int(total_amount * 100),
+	}
+
+	from connectfest.services.referrals import check_referral_code_eligibility, extract_referral_code_from_data
+	ref_code = extract_referral_code_from_data(data, kwargs)
+	extra_preview_fields = {}
+	if ref_code:
+		is_ref_ok, clean_ref_code, ref_err = check_referral_code_eligibility(
+			ref_code,
+			user_email=user_email,
+			user_mobile=user_mob,
+			exclude_reg_id=docname,
+		)
+		if not is_ref_ok:
+			return ref_err
+		pricing_payload.update({
+			"original_total_amount": total_amount,
+			"discount_amount": total_amount,
+			"discount_percent": 100.0,
+			"total_amount": 0.0,
+			"amount_in_paise": 0,
+			"is_free": True,
+			"referral_code": clean_ref_code,
+		})
+		extra_preview_fields = {
+			"is_free": True,
+			"referral_code": clean_ref_code,
+			"discount_percent": 100.0,
+		}
+
 	return {
 		"status": "success",
 		"message": f"Payment preview generated for stall {stall_num}",
@@ -1319,6 +1371,7 @@ def preview_payment(**kwargs):
 		"stall_number": stall_num,
 		"stall_category": category,
 		"dimensions": stall_doc.dimensions,
+		**extra_preview_fields,
 		"hold_status": {
 			"is_held_by_you": True,
 			"hold_expires_at": str(stall_doc.hold_expires_at) if stall_doc.hold_expires_at else None,
@@ -1335,18 +1388,7 @@ def preview_payment(**kwargs):
 			"email": record.get("email"),
 			"mobile_no": record.get("mobile_no"),
 		},
-		"pricing": {
-			"base_amount": base_amount,
-			"original_tier_price": pricing["original_price"],
-			"is_bni_member": pricing["is_bni_member"],
-			"non_bni_extra_percentage": pricing["non_bni_extra_percentage"],
-			"surcharge_amount": pricing["surcharge_amount"],
-			"gst_percent": gst_pct,
-			"tax_amount": tax_amount,
-			"total_amount": total_amount,
-			"currency": "INR",
-			"amount_in_paise": int(total_amount * 100),
-		},
+		"pricing": pricing_payload,
 		"payment_status": record.get("payment_status", "Pending"),
 	}
 
@@ -1366,8 +1408,9 @@ def checkout(**kwargs):
 		frappe.local.response["http_status_code"] = 400
 		return {"status": "error", "message": "reference_docname or registration_id is required"}
 
-	order_res = create_razorpay_order(registration_id=docname, is_internal=True, **kwargs)
-	if order_res.get("status") in ("error", "unauthorized", "forbidden"):
+	order_kwargs = {k: v for k, v in kwargs.items() if k not in ("registration_id", "is_internal")}
+	order_res = create_razorpay_order(registration_id=docname, is_internal=True, **order_kwargs)
+	if order_res.get("status") in ("error", "unauthorized", "forbidden") or order_res.get("action") == "booked_via_referral":
 		return order_res
 
 	order_info = order_res.get("order", {})

@@ -180,14 +180,12 @@ class ConnectFestRegistration(Document):
 		except Exception:
 			pass
 
-	def on_update(self):
-		try:
-			from connectfest.services.common import append_booking_ledger
-			append_booking_ledger(self, action="Paid" if self.payment_status == "Paid" else ("Blocked" if self.payment_mode == "Block" else "Saved"))
-		except Exception:
-			pass
-
 	def set_pricing(self):
+		# Free Referral Booking Rule: If booked via Referral, amount is strictly locked at 0.0!
+		if str(getattr(self, "payment_mode", "") or "").strip().lower() == "referral":
+			self.amount = 0.0
+			return
+
 		# Immutability Rule: If payment is already Confirmed/Paid, the transaction amount is strictly locked!
 		# Admin price changes or surcharge updates must NEVER retroactively alter paid bookings!
 		if self.payment_status == "Paid" and flt(self.amount) > 0:
@@ -227,6 +225,12 @@ class ConnectFestRegistration(Document):
 				self.payment_mode = self.payment_mode or ""
 
 	def on_update(self):
+		try:
+			from connectfest.services.common import append_booking_ledger
+			append_booking_ledger(self, action="Paid" if self.payment_status == "Paid" else ("Blocked" if self.payment_mode == "Block" else "Saved"))
+		except Exception:
+			pass
+
 		if self.stall_number and self.payment_status == "Paid":
 			if frappe.db.exists("ConnectFest Stall", self.stall_number):
 				stall = frappe.get_doc("ConnectFest Stall", self.stall_number)

@@ -1,0 +1,255 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "LEAD-.#####",
+ "creation": "2026-12-14 13:25:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "exhibitor_section",
+  "exhibitor_stall_number",
+  "exhibitor_registration_id",
+  "exhibitor_name",
+  "column_break_exh",
+  "exhibitor_company",
+  "exhibitor_email",
+  "exhibitor_mobile",
+  "lead_section",
+  "lead_type",
+  "scanned_pass_code",
+  "scanned_registration_id",
+  "lead_name",
+  "lead_company",
+  "lead_email",
+  "lead_mobile",
+  "column_break_lead",
+  "lead_stall_number",
+  "lead_industry",
+  "lead_segment",
+  "lead_location",
+  "area_of_interest",
+  "lead_image",
+  "notes_section",
+  "remarks",
+  "scanned_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "exhibitor_section",
+   "fieldtype": "Section Break",
+   "label": "Exhibitor (Stall Owner)"
+  },
+  {
+   "fieldname": "exhibitor_stall_number",
+   "fieldtype": "Data",
+   "label": "Exhibitor Stall Number",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "exhibitor_registration_id",
+   "fieldtype": "Data",
+   "label": "Exhibitor Registration ID",
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "exhibitor_name",
+   "fieldtype": "Data",
+   "label": "Exhibitor Name",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_exh",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "exhibitor_company",
+   "fieldtype": "Data",
+   "label": "Exhibitor Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "exhibitor_email",
+   "fieldtype": "Data",
+   "label": "Exhibitor Email",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "exhibitor_mobile",
+   "fieldtype": "Data",
+   "label": "Exhibitor Mobile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_section",
+   "fieldtype": "Section Break",
+   "label": "Scanned Visitor / Exhibitor Details"
+  },
+  {
+   "fieldname": "lead_type",
+   "fieldtype": "Select",
+   "label": "Lead Type",
+   "options": "Visitor\nExhibitor\nEvent Attendee",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "scanned_pass_code",
+   "fieldtype": "Data",
+   "label": "Scanned Pass Code",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "scanned_registration_id",
+   "fieldtype": "Data",
+   "label": "Scanned Registration ID",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_name",
+   "fieldtype": "Data",
+   "label": "Attendee Name",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_company",
+   "fieldtype": "Data",
+   "label": "Attendee Company",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_email",
+   "fieldtype": "Data",
+   "label": "Attendee Email",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_mobile",
+   "fieldtype": "Data",
+   "label": "Attendee Mobile",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_lead",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "lead_stall_number",
+   "fieldtype": "Data",
+   "label": "Attendee Stall Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_industry",
+   "fieldtype": "Data",
+   "label": "Industry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_segment",
+   "fieldtype": "Data",
+   "label": "Segment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_location",
+   "fieldtype": "Data",
+   "label": "Location",
+   "read_only": 1
+  },
+  {
+   "fieldname": "area_of_interest",
+   "fieldtype": "Small Text",
+   "label": "Area of Interest",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lead_image",
+   "fieldtype": "Attach Image",
+   "label": "Attendee Image",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Remarks & Capture Info"
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "scanned_at",
+   "fieldtype": "Datetime",
+   "label": "Scanned At",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-14 13:25:00",
+ "modified_by": "Administrator",
+ "module": "ConnectFest",
+ "name": "ConnectFest Stall Lead",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1,
+   "role": "System Manager"
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1,
+   "role": "ConnectFest Admin"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "role": "ConnectFest Stall Leads Viewer"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

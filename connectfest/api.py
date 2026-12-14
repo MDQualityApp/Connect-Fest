@@ -65,6 +65,15 @@ from connectfest.services.auth import (
 	admin_revoke_scanner_access as _admin_revoke_scanner_access,
 	admin_toggle_scanner_access as _admin_toggle_scanner_access,
 	check_scanner_status as _check_scanner_status,
+	admin_grant_referral_access as _admin_grant_referral_access,
+)
+from connectfest.services.stall_leads import (
+	scan_stall_lead as _scan_stall_lead,
+	get_my_stall_leads as _get_my_stall_leads,
+	get_stall_lead as _get_stall_lead,
+	update_stall_lead as _update_stall_lead,
+	delete_stall_lead as _delete_stall_lead,
+	admin_get_stall_leads as _admin_get_stall_leads,
 )
 from connectfest.services.stalls import (
 	get_stalls as _get_stalls,
@@ -238,6 +247,14 @@ from connectfest.services.bni_members import (
 	toggle_crn_bni_restriction as _toggle_crn_bni_restriction,
 	admin_set_non_bni_extra_percentage as _admin_set_non_bni_extra_percentage,
 	get_non_bni_extra_percentage_info as _get_non_bni_extra_percentage_info,
+)
+from connectfest.services.referrals import (
+	generate_referral_code as _generate_referral_code,
+	get_referral_codes as _get_referral_codes,
+	get_referral_bookings as _get_referral_bookings,
+	admin_delete_referral_code as _admin_delete_referral_code,
+	validate_referral_code as _validate_referral_code,
+	apply_referral_code as _apply_referral_code,
 )
 
 
@@ -1905,6 +1922,200 @@ def admin_toggle_visitor(visitor_toggle=None, enabled=None, status=None, **kwarg
 def toggle_visitor(visitor_toggle=None, enabled=None, status=None, **kwargs):
 	"""Alias for admin_toggle_visitor."""
 	return _admin_toggle_visitor(visitor_toggle=visitor_toggle, enabled=enabled, status=status, **kwargs)
+
+
+# ==============================================================================
+# REFERRAL CODE & FREE STALL BOOKING APIS
+# ==============================================================================
+@frappe.whitelist(allow_guest=True)
+def generate_referral_code(**kwargs):
+	"""Add a custom referral code or auto-generate crypto-random referral code(s). Allowed for Super Admin and users granted referral access."""
+	return _generate_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_create_referral_code(**kwargs):
+	"""Alias for generate_referral_code."""
+	return _generate_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def create_referral_code(**kwargs):
+	"""Alias for generate_referral_code."""
+	return _generate_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def get_referral_codes(**kwargs):
+	"""List referral codes (Super Admin sees all; delegated referral users see only codes they created)."""
+	return _get_referral_codes(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_get_referral_codes(**kwargs):
+	"""Alias for get_referral_codes."""
+	return _get_referral_codes(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_delete_referral_code(**kwargs):
+	"""Delete, disable, or enable single or multiple unused referral codes."""
+	return _admin_delete_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def delete_referral_code(**kwargs):
+	"""Alias for admin_delete_referral_code."""
+	return _admin_delete_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_bulk_delete_referral_codes(**kwargs):
+	"""Bulk delete, disable, or enable multiple unused referral codes."""
+	return _admin_delete_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def bulk_delete_referral_codes(**kwargs):
+	"""Alias for admin_bulk_delete_referral_codes."""
+	return _admin_delete_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def get_referral_bookings(**kwargs):
+	"""List all users/exhibitors who booked a stall using a referral code (₹0 Free Referral Payment)."""
+	return _get_referral_bookings(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_get_referral_bookings(**kwargs):
+	"""Alias for get_referral_bookings."""
+	return _get_referral_bookings(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_get_referral_users(**kwargs):
+	"""Alias for get_referral_bookings."""
+	return _get_referral_bookings(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_bulk_delete_users(**kwargs):
+	"""Admin API: Bulk delete multiple users and their associated registrations/stalls."""
+	return _admin_delete_user(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def bulk_delete_users(**kwargs):
+	"""Alias for admin_bulk_delete_users."""
+	return _admin_delete_user(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def validate_referral_code(**kwargs):
+	"""Check whether a referral code is valid and unused for the logged-in user before confirming stall booking."""
+	return _validate_referral_code(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def apply_referral_code(registration_id=None, stall_number=None, referral_code=None, **kwargs):
+	"""Redeem a single-use referral code to book a stall for 100% FREE (1 code = 1 stall, 1 user = 1 referral code once)."""
+	return _apply_referral_code(registration_id=registration_id, stall_number=stall_number, referral_code=referral_code, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_grant_referral_access(email=None, user_email=None, mobile_no=None, full_name=None, enable=None, **kwargs):
+	"""Super Admin API: Grant or revoke referral code generation access (referral_code_generate) for any user."""
+	return _admin_grant_referral_access(email=email, user_email=user_email, mobile_no=mobile_no, full_name=full_name, enable=enable, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def grant_referral_access(email=None, user_email=None, mobile_no=None, full_name=None, enable=None, **kwargs):
+	"""Alias for admin_grant_referral_access."""
+	return _admin_grant_referral_access(email=email, user_email=user_email, mobile_no=mobile_no, full_name=full_name, enable=enable, **kwargs)
+
+
+# ==============================================================================
+# EXHIBITOR STALL LEAD CAPTURE APIS (QR SCAN + REMARKS CRUD + ADMIN VIEW)
+# ==============================================================================
+@frappe.whitelist(allow_guest=True)
+def scan_stall_lead(**kwargs):
+	"""Exhibitor API: Scan a Visitor/Exhibitor QR or Pass Code + add remarks into own stall lead list."""
+	return _scan_stall_lead(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def create_stall_lead(**kwargs):
+	"""Alias for scan_stall_lead."""
+	return _scan_stall_lead(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def add_stall_lead(**kwargs):
+	"""Alias for scan_stall_lead."""
+	return _scan_stall_lead(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def get_my_stall_leads(**kwargs):
+	"""Exhibitor API: List only leads captured by the logged-in exhibitor's own booked stall(s)."""
+	return _get_my_stall_leads(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def my_stall_leads(**kwargs):
+	"""Alias for get_my_stall_leads."""
+	return _get_my_stall_leads(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def get_stall_lead(lead_id=None, **kwargs):
+	"""Get a single stall lead detail (Lead Owner, Super Admin, or stall_leads RBAC viewer)."""
+	return _get_stall_lead(lead_id=lead_id, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def update_stall_lead(lead_id=None, **kwargs):
+	"""Exhibitor API: Update remarks on a captured stall lead."""
+	return _update_stall_lead(lead_id=lead_id, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def edit_stall_lead(lead_id=None, **kwargs):
+	"""Alias for update_stall_lead."""
+	return _update_stall_lead(lead_id=lead_id, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def delete_stall_lead(lead_id=None, **kwargs):
+	"""Exhibitor API: Delete single or multiple captured stall leads."""
+	return _delete_stall_lead(lead_id=lead_id, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def bulk_delete_stall_leads(lead_id=None, **kwargs):
+	"""Alias for delete_stall_lead."""
+	return _delete_stall_lead(lead_id=lead_id, **kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_get_stall_leads(**kwargs):
+	"""Admin + 'stall_leads' RBAC Viewer GET API: View all exhibitor-captured leads across all stalls."""
+	return _admin_get_stall_leads(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def admin_get_all_stall_leads(**kwargs):
+	"""Alias for admin_get_stall_leads."""
+	return _admin_get_stall_leads(**kwargs)
+
+
+@frappe.whitelist(allow_guest=True)
+def get_all_stall_leads(**kwargs):
+	"""Alias for admin_get_stall_leads."""
+	return _admin_get_stall_leads(**kwargs)
+
+
 
 
 
