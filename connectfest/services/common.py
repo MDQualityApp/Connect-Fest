@@ -486,22 +486,41 @@ def get_base_url():
 	return "https://api.connectfesttn.in"
 
 
+_CONNECTFEST_ENV_HOSTS = {
+	"api.connectfesttn.in",
+	"connectfest.mdqapps.online",
+	"connectfestdev.mdqapps.online",
+	"localhost",
+	"127.0.0.1",
+}
+_CONNECTFEST_FILE_PREFIXES = ("/files/", "/private/files/", "/assets/", "/api/")
+
+
 def format_full_url(file_url):
 	"""
 	Converts relative file path (/files/xyz.webp) into absolute public full URL:
 	- LIVE Production: https://api.connectfesttn.in/files/xyz.webp
 	- UAT Environment: https://connectfest.mdqapps.online/files/xyz.webp
+	- DEV Environment: https://connectfestdev.mdqapps.online/files/xyz.webp
 	- Local Environment: http://127.0.0.1:8080/files/xyz.webp or http://localhost:8080/files/xyz.webp
-	If already an absolute HTTP/HTTPS URL, returns as-is.
+	Normalizes internal ConnectFest file/asset/API URLs to the current environment base URL,
+	while preserving external HTTP/HTTPS URLs as-is.
 	"""
 	if not file_url:
 		return ""
 	file_str = str(file_url).strip()
 	if not file_str:
 		return ""
-	if file_str.startswith("http://") or file_str.startswith("https://"):
-		return file_str
 	base = get_base_url().rstrip("/")
+	if file_str.startswith("http://") or file_str.startswith("https://"):
+		from urllib.parse import urlsplit
+		parsed = urlsplit(file_str)
+		host = (parsed.hostname or "").lower()
+		path = parsed.path or ""
+		if host in _CONNECTFEST_ENV_HOSTS and path.startswith(_CONNECTFEST_FILE_PREFIXES):
+			suffix = f"{path}{('?' + parsed.query) if parsed.query else ''}{('#' + parsed.fragment) if parsed.fragment else ''}"
+			return f"{base}{suffix}"
+		return file_str
 	if not file_str.startswith("/"):
 		file_str = f"/{file_str}"
 	return f"{base}{file_str}"
