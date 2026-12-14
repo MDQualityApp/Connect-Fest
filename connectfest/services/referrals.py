@@ -237,15 +237,16 @@ def generate_referral_code(**kwargs):
 @handle_api_errors("ConnectFest Get Referral Codes Error")
 def get_referral_codes(**kwargs):
 	"""
-	Lists referral codes with filtering & pagination.
-	Security: Super Admins see all codes; delegated 'ConnectFest Referral Admin' users see ONLY codes they created.
+	Lists all referral codes with filtering & pagination.
+	Accessible by Super Admins and users granted 'ConnectFest Referral Admin' access.
+	Optional filter: my_only=1 or created_by=<user>.
 	"""
 	from connectfest.services.auth import (
 		_resolve_user_doc_name,
 		check_admin_permission,
-		is_admin_user,
 		resolve_authenticated_session_user,
 	)
+	from connectfest.services.common import parse_boolean
 
 	err = check_admin_permission("referral code view", **kwargs)
 	if err:
@@ -253,7 +254,6 @@ def get_referral_codes(**kwargs):
 
 	sess_user, _ = resolve_authenticated_session_user(**kwargs)
 	caller = _resolve_user_doc_name(sess_user) or sess_user or ""
-	super_admin = is_admin_user(caller)
 
 	data = extract_request_data(kwargs)
 	status_filter = safe_str(data.get("status")).capitalize()
@@ -263,10 +263,10 @@ def get_referral_codes(**kwargs):
 	limit = 0 if str(raw_limit).lower() in ("all", "0") else min(500, max(1, cint(raw_limit)))
 
 	filters = {}
-	if not super_admin:
-		filters["created_by_user"] = caller
-	elif data.get("created_by"):
+	if data.get("created_by"):
 		filters["created_by_user"] = safe_str(data.get("created_by"))
+	elif parse_boolean(data.get("my_only", 0)):
+		filters["created_by_user"] = caller
 
 	if status_filter in ("Active", "Used", "Disabled"):
 		filters["status"] = status_filter
@@ -502,14 +502,14 @@ def admin_delete_referral_code(**kwargs):
 def get_referral_bookings(**kwargs):
 	"""
 	Lists all users/exhibitors who booked & confirmed a stall using a referral code (₹0 Free Referral Payment).
-	Super Admin sees all referral bookings; delegated referral users see bookings from codes they created.
+	Accessible by Super Admins and users granted 'ConnectFest Referral Admin' access.
 	"""
 	from connectfest.services.auth import (
 		_resolve_user_doc_name,
 		check_admin_permission,
-		is_admin_user,
 		resolve_authenticated_session_user,
 	)
+	from connectfest.services.common import parse_boolean
 
 	err = check_admin_permission("referral code view", **kwargs)
 	if err:
@@ -517,7 +517,6 @@ def get_referral_bookings(**kwargs):
 
 	sess_user, _ = resolve_authenticated_session_user(**kwargs)
 	caller = _resolve_user_doc_name(sess_user) or sess_user or ""
-	super_admin = is_admin_user(caller)
 
 	data = extract_request_data(kwargs)
 	search = safe_str(data.get("search") or data.get("q")).lower()
@@ -526,10 +525,10 @@ def get_referral_bookings(**kwargs):
 	limit = 0 if str(raw_limit).lower() in ("all", "0") else min(500, max(1, cint(raw_limit)))
 
 	filters = {"status": "Used"}
-	if not super_admin:
-		filters["created_by_user"] = caller
-	elif data.get("created_by"):
+	if data.get("created_by"):
 		filters["created_by_user"] = safe_str(data.get("created_by"))
+	elif parse_boolean(data.get("my_only", 0)):
+		filters["created_by_user"] = caller
 
 	used_codes = frappe.get_all(
 		"ConnectFest Referral Code",
