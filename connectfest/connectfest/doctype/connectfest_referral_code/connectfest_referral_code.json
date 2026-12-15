@@ -5,10 +5,13 @@
  "creation": "2026-12-14 12:05:00",
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": [
+  "field_order": [
   "referral_code",
   "status",
   "created_by_user",
+  "is_deleted",
+  "deleted_by",
+  "deleted_at",
   "remarks",
   "column_break_usage",
   "used_by_user",
@@ -47,6 +50,30 @@
    "label": "Created By",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_deleted",
+   "fieldtype": "Check",
+   "in_standard_filter": 1,
+   "label": "Is Deleted",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "deleted_by",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Deleted By",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "deleted_at",
+   "fieldtype": "Datetime",
+   "label": "Deleted At",
+   "read_only": 1
   },
   {
    "fieldname": "remarks",
@@ -104,7 +131,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-14 12:05:00",
+ "modified": "2026-12-15 12:00:00",
  "modified_by": "Administrator",
  "module": "ConnectFest",
  "name": "ConnectFest Referral Code",

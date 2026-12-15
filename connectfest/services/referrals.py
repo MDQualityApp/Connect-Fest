@@ -244,6 +244,7 @@ def get_referral_codes(**kwargs):
 	from connectfest.services.auth import (
 		_resolve_user_doc_name,
 		check_admin_permission,
+		is_admin_user,
 		resolve_authenticated_session_user,
 	)
 	from connectfest.services.common import parse_boolean
@@ -254,6 +255,7 @@ def get_referral_codes(**kwargs):
 
 	sess_user, _ = resolve_authenticated_session_user(**kwargs)
 	caller = _resolve_user_doc_name(sess_user) or sess_user or ""
+	super_admin = is_admin_user(caller)
 
 	data = extract_request_data(kwargs)
 	status_filter = safe_str(data.get("status")).capitalize()
@@ -261,6 +263,9 @@ def get_referral_codes(**kwargs):
 	page = max(1, cint(data.get("page") or 1))
 	raw_limit = data.get("limit") if data.get("limit") is not None else 50
 	limit = 0 if str(raw_limit).lower() in ("all", "0") else min(500, max(1, cint(raw_limit)))
+	has_del_cols = frappe.db.has_column("ConnectFest Referral Code", "is_deleted")
+	include_deleted = parse_boolean(data.get("include_deleted", 0))
+	raw_is_deleted = data.get("is_deleted")
 
 	filters = {}
 	if data.get("created_by"):
@@ -271,57 +276,101 @@ def get_referral_codes(**kwargs):
 	if status_filter in ("Active", "Used", "Disabled"):
 		filters["status"] = status_filter
 
+	if has_del_cols:
+		if raw_is_deleted is not None and str(raw_is_deleted).strip() != "":
+			filters["is_deleted"] = 1 if parse_boolean(raw_is_deleted) else 0
+		elif not include_deleted:
+			filters["is_deleted"] = 0
+
+	query_fields = [
+		"referral_code", "status", "created_by_user", "remarks",
+		"used_by_user", "used_by_email", "used_by_mobile",
+		"used_for_stall", "used_for_registration", "used_at", "creation",
+	]
+	if has_del_cols:
+		query_fields.extend(["is_deleted", "deleted_by", "deleted_at"])
+
 	rows = frappe.get_all(
 		"ConnectFest Referral Code",
 		filters=filters,
-		fields=[
-			"referral_code", "status", "created_by_user", "remarks",
-			"used_by_user", "used_by_email", "used_by_mobile",
-			"used_for_stall", "used_for_registration", "used_at", "creation",
-		],
+		fields=query_fields,
 		order_by="creation desc",
 		limit_page_length=0,
 	)
 
-	used_reg_ids = [r.get("used_for_registration") for r in rows if r.get("status") == "Used" and r.get("used_for_registration")]
-	reg_details_map = {}
-	if used_reg_ids and frappe.db.table_exists("ConnectFest Registration"):
-		for reg_row in frappe.get_all(
-			"ConnectFest Registration",
-			filters={"registration_id": ("in", list(set(used_reg_ids)))},
-			fields=["registration_id", "company_name", "stall_category", "amount", "payment_mode", "payment_status", "full_name"],
-			limit_page_length=0,
-		):
-			reg_details_map[reg_row.registration_id] = reg_row
+	def _enrich_ref_rows(target_rows):
+		reg_ids_local = [r.get("used_for_registration") for r in target_rows if r.get("status") == "Used" and r.get("used_for_registration")]
+		reg_map_local = {}
+		if reg_ids_local and frappe.db.table_exists("ConnectFest Registration"):
+			for reg_row in frappe.get_all(
+				"ConnectFest Registration",
+				filters={"registration_id": ("in", list(set(reg_ids_local)))},
+				fields=["registration_id", "company_name", "stall_category", "amount", "payment_mode", "payment_status", "full_name"],
+				limit_page_length=0,
+			):
+				reg_map_local[reg_row.registration_id] = reg_row
 
-	for r in rows:
-		if r.get("status") == "Used":
-			reg_meta = reg_details_map.get(r.get("used_for_registration") or "", {})
-			r["company_name"] = reg_meta.get("company_name") or ""
-			r["stall_category"] = reg_meta.get("stall_category") or ""
-			r["amount"] = 0.0
-			r["payment_mode"] = reg_meta.get("payment_mode") or "Referral"
-			r["payment_status"] = reg_meta.get("payment_status") or "Paid"
+		for r in target_rows:
+			r["is_deleted"] = cint(r.get("is_deleted") or 0)
+			r["deleted_by"] = r.get("deleted_by") or ""
+			r["deleted_at"] = str(r.get("deleted_at") or "")
+			if r.get("status") == "Used":
+				reg_meta = reg_map_local.get(r.get("used_for_registration") or "", {})
+				r["company_name"] = reg_meta.get("company_name") or ""
+				r["stall_category"] = reg_meta.get("stall_category") or ""
+				r["amount"] = 0.0
+				r["payment_mode"] = reg_meta.get("payment_mode") or "Referral"
+				r["payment_status"] = reg_meta.get("payment_status") or "Paid"
 
-	if search:
-		filtered = []
-		for r in rows:
+	_enrich_ref_rows(rows)
+
+	def _filter_by_search(target_rows):
+		if not search:
+			return target_rows
+		out = []
+		for r in target_rows:
 			hay = " ".join([
 				str(r.get("referral_code") or ""),
 				str(r.get("created_by_user") or ""),
+				str(r.get("deleted_by") or ""),
 				str(r.get("used_by_email") or ""),
 				str(r.get("used_by_mobile") or ""),
 				str(r.get("used_for_stall") or ""),
 				str(r.get("remarks") or ""),
 			]).lower()
 			if search in hay:
-				filtered.append(r)
-		rows = filtered
+				out.append(r)
+		return out
+
+	rows = _filter_by_search(rows)
 
 	total = len(rows)
-	active_cnt = sum(1 for r in rows if r.get("status") == "Active")
+	active_cnt = sum(1 for r in rows if r.get("status") == "Active" and not r.get("is_deleted"))
 	used_cnt = sum(1 for r in rows if r.get("status") == "Used")
-	disabled_cnt = sum(1 for r in rows if r.get("status") == "Disabled")
+	disabled_cnt = sum(1 for r in rows if r.get("status") == "Disabled" and not r.get("is_deleted"))
+
+	deleted_rows = []
+	if has_del_cols:
+		if super_admin and not include_deleted and not (raw_is_deleted is not None and str(raw_is_deleted).strip() != ""):
+			del_filters = {"is_deleted": 1}
+			if data.get("created_by"):
+				del_filters["created_by_user"] = safe_str(data.get("created_by"))
+			elif parse_boolean(data.get("my_only", 0)):
+				del_filters["created_by_user"] = caller
+			deleted_rows = frappe.get_all(
+				"ConnectFest Referral Code",
+				filters=del_filters,
+				fields=query_fields,
+				order_by="deleted_at desc, modified desc",
+				limit_page_length=0,
+			)
+			_enrich_ref_rows(deleted_rows)
+			deleted_rows = _filter_by_search(deleted_rows)
+			deleted_cnt = len(deleted_rows)
+		else:
+			deleted_cnt = sum(1 for r in rows if r.get("is_deleted"))
+	else:
+		deleted_cnt = 0
 
 	if limit > 0:
 		start = (page - 1) * limit
@@ -331,19 +380,23 @@ def get_referral_codes(**kwargs):
 		paginated = rows
 		total_pages = 1
 
-	return {
+	resp = {
 		"status": "success",
 		"summary": {
 			"total": total,
 			"active": active_cnt,
 			"used": used_cnt,
 			"disabled": disabled_cnt,
+			"deleted": deleted_cnt,
 			"page": page,
 			"page_size": limit if limit > 0 else total,
 			"total_pages": total_pages,
 		},
 		"referral_codes": paginated,
 	}
+	if super_admin and has_del_cols and not include_deleted and not (raw_is_deleted is not None and str(raw_is_deleted).strip() != ""):
+		resp["deleted_referral_codes"] = deleted_rows
+	return resp
 
 
 @handle_api_errors("ConnectFest Update Referral Code Error")
@@ -355,7 +408,6 @@ def admin_delete_referral_code(**kwargs):
 	from connectfest.services.auth import (
 		_resolve_user_doc_name,
 		check_admin_permission,
-		is_admin_user,
 		resolve_authenticated_session_user,
 	)
 	from connectfest.services.common import parse_boolean
@@ -366,7 +418,7 @@ def admin_delete_referral_code(**kwargs):
 
 	sess_user, _ = resolve_authenticated_session_user(**kwargs)
 	caller = _resolve_user_doc_name(sess_user) or sess_user or ""
-	super_admin = is_admin_user(caller)
+	has_del_cols = frappe.db.has_column("ConnectFest Referral Code", "is_deleted")
 
 	data = extract_request_data(kwargs)
 	action = safe_str(data.get("action"), "delete").lower()
@@ -398,8 +450,8 @@ def admin_delete_referral_code(**kwargs):
 	target_codes = []
 	if is_select_all:
 		all_filters = {"status": ("!=", "Used")}
-		if not super_admin:
-			all_filters["created_by_user"] = caller
+		if has_del_cols:
+			all_filters["is_deleted"] = 0
 		target_codes = frappe.get_all("ConnectFest Referral Code", filters=all_filters, pluck="name")
 		if not target_codes:
 			return {
@@ -443,11 +495,11 @@ def admin_delete_referral_code(**kwargs):
 			continue
 
 		doc = frappe.get_doc("ConnectFest Referral Code", code)
-		if not super_admin and (doc.created_by_user or "").lower() != caller.lower():
+		if has_del_cols and cint(getattr(doc, "is_deleted", 0)) == 1:
 			if is_single:
-				frappe.local.response["http_status_code"] = 403
-				return {"status": "forbidden", "message": "Access Denied: You can only manage referral codes you created."}
-			forbidden_codes.append(code)
+				frappe.local.response["http_status_code"] = 404
+				return {"status": "error", "message": "Referral code not found or has already been deleted."}
+			not_found.append(code)
 			continue
 
 		if doc.status == "Used":
@@ -464,13 +516,20 @@ def admin_delete_referral_code(**kwargs):
 		if action == "disable":
 			doc.status = "Disabled"
 			doc.flags.ignore_permissions = True
-			doc.save()
+			doc.save(ignore_permissions=True)
 		elif action == "enable":
 			doc.status = "Active"
 			doc.flags.ignore_permissions = True
-			doc.save()
+			doc.save(ignore_permissions=True)
 		else:
-			frappe.delete_doc("ConnectFest Referral Code", code, ignore_permissions=True, force=True)
+			now_str = now_datetime().strftime("%Y-%m-%d %H:%M:%S")
+			doc.status = "Disabled"
+			if has_del_cols:
+				doc.is_deleted = 1
+				doc.deleted_by = caller
+				doc.deleted_at = now_str
+			doc.flags.ignore_permissions = True
+			doc.save(ignore_permissions=True)
 		updated_codes.append(code)
 
 	frappe.db.commit()
@@ -481,10 +540,17 @@ def admin_delete_referral_code(**kwargs):
 			return {"status": "success", "message": f"Referral code '{code}' disabled.", "referral_code": code, "code_status": "Disabled"}
 		elif action == "enable":
 			return {"status": "success", "message": f"Referral code '{code}' enabled.", "referral_code": code, "code_status": "Active"}
-		return {"status": "success", "message": f"Referral code '{code}' deleted.", "referral_code": code, "deleted": True}
+		return {
+			"status": "success",
+			"message": f"Referral code '{code}' deleted.",
+			"referral_code": code,
+			"deleted": True,
+			"is_deleted": 1,
+			"deleted_by": caller,
+		}
 
 	verb = "disabled" if action == "disable" else ("enabled" if action == "enable" else "deleted")
-	return {
+	resp = {
 		"status": "success",
 		"message": f"Successfully {verb} {len(updated_codes)} referral code(s).",
 		"action": action,
@@ -496,6 +562,9 @@ def admin_delete_referral_code(**kwargs):
 		"forbidden_codes": forbidden_codes,
 		"not_found": not_found,
 	}
+	if action == "delete":
+		resp["deleted_by"] = caller
+	return resp
 
 
 @handle_api_errors("ConnectFest Update Referral Code Error")
@@ -505,20 +574,13 @@ def update_referral_code(**kwargs):
 	Used codes can have their remarks updated for audit notes, but their Used status cannot be changed.
 	"""
 	from frappe.utils import strip_html
-	from connectfest.services.auth import (
-		_resolve_user_doc_name,
-		check_admin_permission,
-		is_admin_user,
-		resolve_authenticated_session_user,
-	)
+	from connectfest.services.auth import check_admin_permission
 
 	err = check_admin_permission("referral code generation", **kwargs)
 	if err:
 		return err
 
-	sess_user, _ = resolve_authenticated_session_user(**kwargs)
-	caller = _resolve_user_doc_name(sess_user) or sess_user or ""
-	super_admin = is_admin_user(caller)
+	has_del_cols = frappe.db.has_column("ConnectFest Referral Code", "is_deleted")
 
 	data = extract_request_data(kwargs)
 	raw_list = (
@@ -581,11 +643,11 @@ def update_referral_code(**kwargs):
 			continue
 
 		doc = frappe.get_doc("ConnectFest Referral Code", code)
-		if not super_admin and (doc.created_by_user or "").lower() != caller.lower():
+		if has_del_cols and cint(getattr(doc, "is_deleted", 0)) == 1:
 			if is_single:
-				frappe.local.response["http_status_code"] = 403
-				return {"status": "forbidden", "message": "Access Denied: You can only edit referral codes you created."}
-			forbidden_codes.append(code)
+				frappe.local.response["http_status_code"] = 404
+				return {"status": "error", "message": "Referral code not found or has already been deleted."}
+			not_found.append(code)
 			continue
 
 		if raw_status and doc.status == "Used":
@@ -770,13 +832,24 @@ def check_referral_code_eligibility(raw_code, user_email="", user_mobile="", exc
 			"message": "Invalid referral code.",
 		}
 
+	has_del_cols = frappe.db.has_column("ConnectFest Referral Code", "is_deleted")
+	fetch_fields = ["referral_code", "status", "used_for_stall"]
+	if has_del_cols:
+		fetch_fields.append("is_deleted")
 	ref_row = frappe.db.get_value(
 		"ConnectFest Referral Code",
 		code,
-		["referral_code", "status", "used_for_stall"],
+		fetch_fields,
 		as_dict=True,
 	)
-	if not ref_row or ref_row.status == "Disabled":
+	if not ref_row or (has_del_cols and cint(ref_row.get("is_deleted")) == 1):
+		frappe.local.response["http_status_code"] = 404
+		return False, code, {
+			"status": "error",
+			"error_type": "invalid_referral_code",
+			"message": "Invalid referral code.",
+		}
+	if ref_row.status == "Disabled":
 		frappe.local.response["http_status_code"] = 400
 		return False, code, {
 			"status": "error",
@@ -1025,8 +1098,10 @@ def apply_referral_code(registration_id=None, stall_number=None, referral_code=N
 			}
 
 	# ATOMIC DB ROW LOCKS (prevents race-condition double redemption of code or stall)
+	has_del_cols = frappe.db.has_column("ConnectFest Referral Code", "is_deleted")
+	lock_del_sql = " AND IFNULL(is_deleted, 0) = 0" if has_del_cols else ""
 	locked_ref = frappe.db.sql(
-		"SELECT name, status FROM `tabConnectFest Referral Code` WHERE name = %s FOR UPDATE",
+		f"SELECT name, status FROM `tabConnectFest Referral Code` WHERE name = %s{lock_del_sql} FOR UPDATE",
 		(code,),
 		as_dict=True,
 	)
