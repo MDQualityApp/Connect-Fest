@@ -27,10 +27,8 @@ def check_bni_event_number(mobile_no=None, **kwargs):
 	email = safe_str(data.get("email") or kwargs.get("email")).strip().lower()
 	name = safe_str(data.get("full_name") or data.get("name") or kwargs.get("full_name") or kwargs.get("name"))
 
-	# All 3 fields are strictly mandatory!
+	# Mobile Number and Email are strictly mandatory for CNR verification!
 	missing = []
-	if not name:
-		missing.append("Name (full_name)")
 	if not mob or len(mob) != 10:
 		missing.append("Valid 10-digit Mobile Number (mobile_no)")
 	if not email or "@" not in email:
@@ -42,18 +40,18 @@ def check_bni_event_number(mobile_no=None, **kwargs):
 			"status": "error",
 			"is_bni_member": False,
 			"is_cnr_member": False,
-			"message": f"Missing mandatory credentials: {', '.join(missing)} are all required to verify CNR membership."
+			"message": f"Missing mandatory credentials: {', '.join(missing)} are required to verify CNR membership."
 		}
 
-	# 1. Strictly verify CNR membership (Mandatory for events regardless of crn_bni_only toggle!)
-	is_bni, bni_doc = is_valid_bni_member(mobile_no=mob, email=email, name=name)
+	# 1. Strictly verify CNR membership by Mobile + Email (Mandatory for events regardless of crn_bni_only toggle!)
+	is_bni, bni_doc = is_valid_bni_member(mobile_no=mob, email=email)
 	if not is_bni:
 		frappe.local.response["http_status_code"] = 400
 		return {
 			"status": "error",
 			"is_bni_member": False,
 			"is_cnr_member": False,
-			"message": "CNR membership verification failed! Registration for this event is strictly reserved for verified CNR members. Please ensure your Name, Mobile Number, and Email match your registered CNR profile.",
+			"message": "CNR membership verification failed! Registration for this event is strictly reserved for verified CNR members. Please ensure your Mobile Number and Email match your registered CNR profile.",
 		}
 
 	# 2. Check if already registered
@@ -130,14 +128,14 @@ def register_bni_event(**kwargs):
 			"message": f"Missing mandatory credentials: {', '.join(missing)} are all required to verify CNR membership."
 		}
 
-	# Verify Name, Mobile, and Email exist in ConnectFest CNR Member DocType
+	# Verify Mobile and Email exist in ConnectFest CNR Member DocType
 	# Mandatory regardless of crn_bni_only toggle!
-	is_bni, bni_doc = is_valid_bni_member(mobile_no=mobile_no, email=email, name=full_name)
+	is_bni, bni_doc = is_valid_bni_member(mobile_no=mobile_no, email=email)
 	if not is_bni:
 		frappe.local.response["http_status_code"] = 400
 		return {
 			"status": "error",
-			"message": "Event registration is exclusively reserved for verified CNR members. Verification failed for the provided Name, Mobile Number, and Email.",
+			"message": "Event registration is exclusively reserved for verified CNR members. Verification failed for the provided Mobile Number and Email.",
 		}
 
 	# Check if this mobile number is already registered for this BNI Event

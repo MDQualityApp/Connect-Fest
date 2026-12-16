@@ -999,8 +999,8 @@ def select_stall(registration_id=None, stall_number=None, **kwargs):
 
 				from connectfest.services.bni_members import is_valid_bni_member, calculate_stall_price_for_user
 				v_bni = False
-				if cand_mob and cand_email and cand_name:
-					v_bni, b_info = is_valid_bni_member(mobile_no=cand_mob, email=cand_email, name=cand_name)
+				if cand_mob and cand_email:
+					v_bni, b_info = is_valid_bni_member(mobile_no=cand_mob, email=cand_email)
 				is_bni = 1 if v_bni else 0
 
 				price_info = calculate_stall_price_for_user(

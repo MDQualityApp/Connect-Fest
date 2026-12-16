@@ -89,6 +89,7 @@ def clear_bni_member_cache():
 		cache = frappe.cache()
 		cache.delete_keys("bni_v2:*")
 		cache.delete_keys("cnr_v3:*")
+		cache.delete_keys("cnr_v4:*")
 		cache.delete_value("connectfest:settings:bni_verification")
 	except Exception:
 		pass
@@ -96,26 +97,22 @@ def clear_bni_member_cache():
 
 def is_valid_bni_member(mobile_no=None, email=None, name=None, **kwargs):
 	"""
-	Strict 3-Point CNR Membership Verification:
-	- Requires Name, Mobile Number, and Email Address.
+	Strict 2-Point CNR Membership Verification:
+	- Requires Mobile Number and Email Address only (Name is intentionally not validated).
 	- Mobile is normalized to 10 digits.
 	- Email is stripped and lowercased.
-	- Name comparison is space-insensitive and case-insensitive.
-	  (e.g., 'Sakthi Murugan' == 'SakthiMurugan' == '  sakthi   murugan  ').
-	- All 3 credentials MUST match a record in 'ConnectFest CNR Member'.
+	- Both credentials MUST match a record in 'ConnectFest CNR Member'.
 	Returns: (is_valid: bool, member_doc: dict or None)
 	"""
-	raw_name = name or kwargs.get("full_name") or kwargs.get("member_name") or kwargs.get("user_name")
 	clean_mob = normalize_phone_number(mobile_no) if mobile_no else ""
 	clean_email = str(email or "").strip().lower() if email and "@" in str(email) else ""
-	norm_name = normalize_name_for_comparison(raw_name)
 
-	# All 3 credentials are strictly mandatory for CNR verification!
-	if not clean_mob or len(clean_mob) < 8 or not clean_email or not norm_name:
+	# Strictly require Mobile Number and Email Address
+	if not clean_mob or len(clean_mob) < 8 or not clean_email:
 		return False, None
 
 	# Check in-memory Redis cache (Microsecond response)
-	cache_key = f"cnr_v3:{clean_mob}:{clean_email}:{norm_name}"
+	cache_key = f"cnr_v4:{clean_mob}:{clean_email}"
 	try:
 		cached = frappe.cache().get_value(cache_key)
 		if cached is not None and isinstance(cached, dict):
@@ -132,30 +129,10 @@ def is_valid_bni_member(mobile_no=None, email=None, name=None, **kwargs):
 		FROM `tabConnectFest CNR Member`
 		WHERE (name IN %(candidates)s OR mobile_no IN %(candidates)s)
 		  AND LOWER(TRIM(email)) = %(email)s
+		LIMIT 1
 	""", {"candidates": mob_candidates, "email": clean_email}, as_dict=True)
 
-	if not members:
-		try:
-			frappe.cache().set_value(cache_key, {"valid": False, "doc": None}, expires_in_sec=300)
-		except Exception:
-			pass
-		return False, None
-
-	# Check space-insensitive name match against candidate member records
-	matched_doc = None
-	for m in members:
-		candidate_names = [
-			normalize_name_for_comparison(m.get("member_name")),
-			normalize_name_for_comparison(f"{m.get('first_name') or ''} {m.get('last_name') or ''}"),
-			normalize_name_for_comparison(f"{m.get('last_name') or ''} {m.get('first_name') or ''}"),
-		]
-		if m.get("first_name"):
-			candidate_names.append(normalize_name_for_comparison(m.get("first_name")))
-
-		if norm_name in candidate_names:
-			matched_doc = m
-			break
-
+	matched_doc = members[0] if members else None
 	is_valid = matched_doc is not None
 
 	# Save in Redis cache (30 mins if valid, 5 mins if invalid)
@@ -970,8 +947,8 @@ def calculate_stall_price_for_user(tier, user_name=None, user_mobile=None, user_
 	is_bni = False
 	if is_bni_member is not None and cint(is_bni_member) == 1:
 		is_bni = True
-	elif clean_mob and clean_email and clean_name:
-		is_bni, _ = is_valid_bni_member(mobile_no=clean_mob, email=clean_email, name=clean_name)
+	elif clean_mob and clean_email:
+		is_bni, _ = is_valid_bni_member(mobile_no=clean_mob, email=clean_email)
 	else:
 		is_bni = False
 
