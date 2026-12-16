@@ -1,29 +1,118 @@
 import io
 import csv
+import json
+import urllib.parse
 import frappe
 from frappe.utils import now_datetime, flt, cint
 from connectfest.services.common import extract_request_data, handle_api_errors, parse_boolean, get_base_url, format_full_url
 from connectfest.services.auth import check_admin_permission
 
 
+def _parse_multi_filter(raw_val, normalize_fn=None, ignore_values=("all",)):
+	"""Parses a single scalar, comma-separated string, or list into deduplicated normalized filter values."""
+	if raw_val is None:
+		return []
+	if isinstance(raw_val, (list, tuple, set)):
+		items = list(raw_val)
+	elif isinstance(raw_val, str):
+		s = raw_val.strip()
+		if not s:
+			return []
+		if s.startswith("["):
+			try:
+				parsed = json.loads(s)
+				items = parsed if isinstance(parsed, list) else [s]
+			except Exception:
+				items = s.split(",")
+		else:
+			items = s.split(",")
+	else:
+		items = [raw_val]
+
+	norm = normalize_fn or (lambda v: v.lower())
+	ignore_set = {x.lower() for x in (ignore_values or ())}
+	out = []
+	for item in items:
+		if item is None:
+			continue
+		txt = str(item).strip()
+		if not txt:
+			continue
+		if txt.lower() in ignore_set:
+			return []
+		val = norm(txt)
+		if val is not None and val != "" and val not in out:
+			out.append(val)
+	return out
+
+
+def _parse_bool_multi_filter(raw_val):
+	"""Parses single or array boolean filter values into a subset of {True, False}."""
+	def _to_bool(v):
+		low = str(v).strip().lower()
+		if low in ("1", "true", "yes"):
+			return True
+		if low in ("0", "false", "no"):
+			return False
+		return None
+
+	return set(_parse_multi_filter(raw_val, normalize_fn=_to_bool))
+
+
+def _format_scope_label(raw_role):
+	"""Formats single or list role filter values cleanly for PDF report headers."""
+	roles = _parse_multi_filter(raw_role, lambda v: v.capitalize())
+	return ", ".join(roles) if roles else "All Attendees"
+
+
+_EXPORT_FILTER_KEYS = (
+	"role", "status", "payment_status", "payment_mode", "is_bni_member", "tier", "search",
+	"booked_via_referral", "referral_only", "referral", "is_referral", "referral_code", "referal_code",
+)
+
+
+def _build_export_query_string(data):
+	"""Builds URL-encoded query string preserving both scalar and list filter values."""
+	query_params = []
+	for k in _EXPORT_FILTER_KEYS:
+		val = data.get(k)
+		if val is None or isinstance(val, dict):
+			continue
+		if isinstance(val, (list, tuple, set)):
+			joined = ",".join(str(x).strip() for x in val if x is not None and str(x).strip() != "")
+			if joined:
+				query_params.append(f"{k}={urllib.parse.quote_plus(joined)}")
+		else:
+			s = str(val).strip()
+			if s:
+				query_params.append(f"{k}={urllib.parse.quote_plus(s)}")
+	return ("?" + "&".join(query_params)) if query_params else ""
+
+
 def fetch_report_data(filters=None):
 	"""
-	Universal fetcher for exhibitor bookings and visitor passes with comprehensive filters.
+	Universal fetcher for exhibitor bookings and visitor passes with single or multi-value array filters.
 	"""
 	filters = filters or {}
-	raw_role = filters.get("role") or filters.get("user_type") or "all"
-	role = (raw_role if isinstance(raw_role, str) else "all").strip().lower()
 
-	raw_status = filters.get("status") or ""
-	status_filter = (raw_status if isinstance(raw_status, str) else "").strip().lower()
+	def _norm_role(v):
+		low = v.lower()
+		if low in ("exhibitor", "exhibitors"):
+			return "exhibitor"
+		if low in ("visitor", "visitors"):
+			return "visitor"
+		return low
 
-	raw_pay_status = filters.get("payment_status") or ""
-	payment_status = (raw_pay_status if isinstance(raw_pay_status, str) else "").strip()
+	roles = _parse_multi_filter(filters.get("role") or filters.get("user_type"), normalize_fn=_norm_role)
+	include_exhibitors = (not roles) or ("exhibitor" in roles)
+	include_visitors = (not roles) or ("visitor" in roles)
 
-	raw_pay_mode = filters.get("payment_mode") or ""
-	payment_mode = (raw_pay_mode if isinstance(raw_pay_mode, str) else "").strip().lower()
-	if payment_mode == "referal":
-		payment_mode = "referral"
+	status_filters = _parse_multi_filter(filters.get("status"))
+	pay_status_filters = _parse_multi_filter(filters.get("payment_status"))
+	pay_mode_filters = _parse_multi_filter(
+		filters.get("payment_mode"),
+		normalize_fn=lambda v: "referral" if v.lower() == "referal" else v.lower(),
+	)
 
 	raw_ref_flag = (
 		filters.get("booked_via_referral")
@@ -34,43 +123,43 @@ def fetch_report_data(filters=None):
 			else (filters.get("referral") if filters.get("referral") is not None else filters.get("is_referral"))
 		)
 	)
-	has_ref_flag = raw_ref_flag is not None and str(raw_ref_flag).strip() not in ("", "all")
-	target_ref_flag = str(raw_ref_flag).strip().lower() in ("1", "true", "yes") if has_ref_flag else None
+	ref_flag_set = _parse_bool_multi_filter(raw_ref_flag)
+	target_ref_flag = next(iter(ref_flag_set)) if len(ref_flag_set) == 1 else None
 
-	raw_ref_code = filters.get("referral_code") if filters.get("referral_code") is not None else (filters.get("referal_code") or "")
-	ref_code_filter = (raw_ref_code if isinstance(raw_ref_code, str) else str(raw_ref_code or "")).strip().upper()
+	raw_ref_code = filters.get("referral_code") if filters.get("referral_code") is not None else filters.get("referal_code")
+	ref_code_filters = _parse_multi_filter(raw_ref_code, normalize_fn=lambda v: v.upper())
 
-	bni_filter = filters.get("is_bni_member") if filters.get("is_bni_member") is not None else filters.get("bni")
+	raw_bni = filters.get("is_bni_member") if filters.get("is_bni_member") is not None else filters.get("bni")
+	bni_flag_set = _parse_bool_multi_filter(raw_bni)
+	target_bni_flag = (1 if next(iter(bni_flag_set)) else 0) if len(bni_flag_set) == 1 else None
 
-	raw_tier = filters.get("tier") or filters.get("stall_category") or ""
-	tier_filter = (raw_tier if isinstance(raw_tier, str) else "").strip().lower()
+	tier_filters = _parse_multi_filter(filters.get("tier") or filters.get("stall_category"))
 
 	raw_search = filters.get("search") or filters.get("query") or ""
 	search_query = (raw_search if isinstance(raw_search, str) else "").strip().lower()
 
 	rows = []
 
-	# 1. Fetch Exhibitors (if role is all or exhibitor)
-	if role in ("all", "exhibitor", "exhibitors"):
+	# 1. Fetch Exhibitors (if role is all or includes exhibitor)
+	if include_exhibitors:
 		ex_conds = ["1=1"]
 		ex_params = {}
-		if payment_status and payment_status.lower() != "all":
-			ex_conds.append("LOWER(payment_status) = %(p_status)s")
-			ex_params["p_status"] = payment_status.lower()
-		if bni_filter is not None and str(bni_filter).strip() not in ("", "all"):
-			target_bni = 1 if str(bni_filter).strip().lower() in ("1", "true", "yes") else 0
+		if pay_status_filters:
+			ex_conds.append("LOWER(payment_status) IN %(p_statuses)s")
+			ex_params["p_statuses"] = tuple(pay_status_filters)
+		if target_bni_flag is not None:
 			ex_conds.append("is_bni_member = %(bni)s")
-			ex_params["bni"] = target_bni
-		if tier_filter and tier_filter != "all":
-			ex_conds.append("LOWER(stall_category) = %(tier)s")
-			ex_params["tier"] = tier_filter.lower()
-		if status_filter and status_filter != "all":
-			ex_conds.append("LOWER(status) = %(st_filter)s")
-			ex_params["st_filter"] = status_filter.lower()
+			ex_params["bni"] = target_bni_flag
+		if tier_filters:
+			ex_conds.append("LOWER(stall_category) IN %(tiers)s")
+			ex_params["tiers"] = tuple(tier_filters)
+		if status_filters:
+			ex_conds.append("LOWER(status) IN %(st_filters)s")
+			ex_params["st_filters"] = tuple(status_filters)
 		has_ref_col = frappe.db.has_column("ConnectFest Registration", "referral_code")
-		if ref_code_filter and has_ref_col:
-			ex_conds.append("UPPER(TRIM(IFNULL(referral_code, ''))) = %(ref_code_exact)s")
-			ex_params["ref_code_exact"] = ref_code_filter
+		if ref_code_filters and has_ref_col:
+			ex_conds.append("UPPER(TRIM(IFNULL(referral_code, ''))) IN %(ref_codes)s")
+			ex_params["ref_codes"] = tuple(ref_code_filters)
 		if search_query:
 			ref_search = " OR LOWER(IFNULL(referral_code, '')) LIKE %(q)s" if has_ref_col else ""
 			ex_conds.append(f"(LOWER(registration_id) LIKE %(q)s OR LOWER(full_name) LIKE %(q)s OR LOWER(company_name) LIKE %(q)s OR LOWER(email) LIKE %(q)s OR mobile_no LIKE %(q)s OR LOWER(stall_number) LIKE %(q)s{ref_search})")
@@ -100,12 +189,11 @@ def fetch_report_data(filters=None):
 				or str(r.get("razorpay_payment_id") or "").startswith("FREE-REF-")
 			)
 
-			if payment_mode and payment_mode != "all":
-				if pay_mode.lower() != payment_mode:
-					continue
+			if pay_mode_filters and pay_mode.lower() not in pay_mode_filters:
+				continue
 			if target_ref_flag is not None and is_ref_booking != target_ref_flag:
 				continue
-			if ref_code_filter and not has_ref_col and r_ref_code.upper() != ref_code_filter:
+			if ref_code_filters and not has_ref_col and r_ref_code.upper() not in ref_code_filters:
 				continue
 
 			rows.append({
@@ -137,13 +225,13 @@ def fetch_report_data(filters=None):
 				"creation": str(r.get("creation") or "")[:19],
 			})
 
-	# 2. Fetch Visitors (if role is all or visitor, and tier / referral filter not specified)
-	if role in ("all", "visitor", "visitors") and (not tier_filter or tier_filter == "all") and target_ref_flag is not True and not ref_code_filter:
+	# 2. Fetch Visitors (if role is all or includes visitor, and tier / referral filters not targeting exhibitor-only)
+	if include_visitors and not tier_filters and target_ref_flag is not True and not ref_code_filters:
 		vis_conds = ["1=1"]
 		vis_params = {}
-		if status_filter and status_filter != "all":
-			vis_conds.append("LOWER(status) = %(st_filter)s")
-			vis_params["st_filter"] = status_filter.lower()
+		if status_filters and "checked in" not in status_filters:
+			vis_conds.append("LOWER(status) IN %(st_filters)s")
+			vis_params["st_filters"] = tuple(status_filters)
 		if search_query:
 			vis_conds.append("(LOWER(registration_id) LIKE %(q)s OR LOWER(full_name) LIKE %(q)s OR LOWER(email) LIKE %(q)s OR mobile_no LIKE %(q)s OR LOWER(pass_code) LIKE %(q)s)")
 			vis_params["q"] = f"%{search_query}%"
@@ -160,22 +248,17 @@ def fetch_report_data(filters=None):
 		vis_records = frappe.db.sql(vis_query, vis_params, as_dict=True)
 
 		for v in vis_records:
-			if payment_status and payment_status.lower() not in ("all", "free", "paid"):
+			if pay_status_filters and not any(x in ("free", "free entry", "paid") for x in pay_status_filters):
 				continue
-			if payment_mode and payment_mode not in ("all", "free"):
+			if pay_mode_filters and "free" not in pay_mode_filters:
 				continue
-			if bni_filter is not None and str(bni_filter).strip() not in ("", "all"):
-				if str(bni_filter).strip().lower() in ("1", "true", "yes"):
-					continue
+			if target_bni_flag is not None:
 				continue
-			if payment_mode and payment_mode not in ("all", "free"):
-				continue
-			if bni_filter is not None and str(bni_filter).strip() not in ("", "all"):
-				if str(bni_filter).strip().lower() in ("1", "true", "yes"):
-					continue
 
-			if status_filter and status_filter != "all":
-				if (v.get("status") or "").lower() != status_filter:
+			display_status = "Checked In" if v.get("checked_in") else (v.get("status") or "Registered")
+			if status_filters:
+				raw_vis_status = (v.get("status") or "").lower()
+				if raw_vis_status not in status_filters and display_status.lower() not in status_filters:
 					continue
 
 			if search_query:
@@ -215,7 +298,7 @@ def fetch_report_data(filters=None):
 				"payment_date": "-",
 				"source_of_info": v.get("source_of_info") or "-",
 				"area_of_interest": v.get("area_of_interest") or "-",
-				"status": "Checked In" if v.get("checked_in") else (v.get("status") or "Registered"),
+				"status": display_status,
 				"creation": str(v.get("creation") or "")[:19],
 			})
 
@@ -452,7 +535,7 @@ def generate_pdf_html(rows, filters_applied=None):
 					</td>
 					<td style="text-align: right; vertical-align: bottom;">
 						<div style="font-size: 10px; color: #64748b;">Generated On: <strong>{now_str}</strong></div>
-						<div style="font-size: 10px; color: #64748b;">Filter Scope: <strong>{filters_applied.get('role', 'All Attendees').capitalize()}</strong></div>
+						<div style="font-size: 10px; color: #64748b;">Filter Scope: <strong>{_format_scope_label(filters_applied.get('role'))}</strong></div>
 					</td>
 				</tr>
 			</table>
@@ -620,15 +703,7 @@ def admin_get_bookings_report(**kwargs):
 	cash_revenue = sum(r["amount"] for r in rows if r["payment_status"] == "Paid" and r["payment_mode"].lower() == "cash")
 	online_revenue = sum(r["amount"] for r in rows if r["payment_status"] == "Paid" and r["payment_mode"].lower() == "online")
 
-	query_params = []
-	for k in [
-		"role", "status", "payment_status", "payment_mode", "is_bni_member", "tier", "search",
-		"booked_via_referral", "referral_only", "referral", "is_referral", "referral_code", "referal_code",
-	]:
-		if data.get(k) is not None and str(data.get(k)).strip() != "":
-			query_params.append(f"{k}={data[k]}")
-	q_str = ("?" + "&".join(query_params)) if query_params else ""
-
+	q_str = _build_export_query_string(data)
 	base_url = get_base_url()
 
 	return {
@@ -681,17 +756,7 @@ def admin_export(**kwargs):
 		fmt = "json"
 
 	download = parse_boolean(data.get("download", 0))
-
-	query_params = []
-	for k in [
-		"role", "status", "payment_status", "payment_mode", "is_bni_member", "tier", "search",
-		"booked_via_referral", "referral_only", "referral", "is_referral", "referral_code", "referal_code",
-	]:
-		val = data.get(k)
-		if val is not None and not isinstance(val, (dict, list)) and str(val).strip() != "":
-			query_params.append(f"{k}={val}")
-	q_str = ("?" + "&".join(query_params)) if query_params else ""
-
+	q_str = _build_export_query_string(data)
 	now_tag = now_datetime().strftime("%Y%m%d_%H%M%S")
 	base_url = get_base_url()
 
