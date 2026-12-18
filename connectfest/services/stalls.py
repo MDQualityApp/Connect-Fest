@@ -13,6 +13,7 @@ from connectfest.services.common import (
 	set_cached_record,
 	save_image_from_base64_or_url,
 	log_and_return_error,
+	format_full_url,
 	STALL_LOCK_PREFIX,
 	STALL_CACHE_PREFIX,
 	VALID_SOURCES,
@@ -1125,10 +1126,64 @@ def get_admin_dashboard_data(**kwargs):
 	available_stalls = total_stalls - booked_stalls - blocked_stalls - held_stalls
 
 	pricing = get_tier_pricing()
+	base_reg_fields = [
+		"name",
+		"registration_id",
+		"full_name",
+		"company_name",
+		"company_logo",
+		"location",
+		"gst",
+		"bill",
+		"industry",
+		"segment",
+		"mobile_no",
+		"email",
+		"status",
+		"is_bni_member",
+		"is_cnr_member",
+		"region_name",
+		"chapter_name",
+		"source_of_info",
+		"stall_number",
+		"stall_category",
+		"amount",
+		"payment_status",
+		"payment_mode",
+		"razorpay_order_id",
+		"razorpay_payment_id",
+		"razorpay_signature",
+		"payment_date",
+		"pass_code",
+		"qr_payload",
+		"checked_in",
+		"checked_in_at",
+		"checked_in_by",
+		"pass_1_image",
+		"exhibitor_pass_url",
+		"pass_2_name",
+		"pass_2_image",
+		"pass_2_mobile",
+		"pass_2_email",
+		"pass_2_pass_code",
+		"pass_2_qr_payload",
+		"pass_2_checked_in",
+		"pass_2_checked_in_at",
+		"pass_2_checked_in_by",
+		"pass_2_pass_url",
+		"creation",
+		"modified",
+	]
+	optional_reg_fields = ["utr_number", "payment_image", "remarks", "referral_code"]
+	reg_fields = list(base_reg_fields)
+	for opt_col in optional_reg_fields:
+		if frappe.db.has_column("ConnectFest Registration", opt_col):
+			reg_fields.append(opt_col)
+
 	paid_regs = frappe.get_all(
 		"ConnectFest Registration",
 		filters={"payment_status": "Paid"},
-		fields=["name", "registration_id", "amount", "payment_mode", "razorpay_payment_id", "stall_number"]
+		fields=reg_fields,
 	)
 	reg_by_stall = {r.stall_number: r for r in paid_regs if r.stall_number}
 	reg_by_id = {}
@@ -1137,10 +1192,50 @@ def get_admin_dashboard_data(**kwargs):
 		if r.get("registration_id"):
 			reg_by_id[r.registration_id] = r
 
+	# Fetch extra stall metadata & any Booked stall registrations not present in paid_regs
+	booked_stall_nums = [s.stall_number for s in stalls if s.status == "Booked" and s.stall_number]
+	stall_extra_by_num = {}
+	if booked_stall_nums:
+		for st_meta in frappe.get_all(
+			"ConnectFest Stall",
+			filters={"stall_number": ("in", booked_stall_nums)},
+			fields=["stall_number", "block", "zone", "crn", "label", "booked_by_email", "payment_mode"],
+		):
+			stall_extra_by_num[st_meta.stall_number] = st_meta
+
+	missing_booked_refs = [
+		s.booked_by_registration
+		for s in stalls
+		if s.status == "Booked"
+		and s.stall_number not in reg_by_stall
+		and s.booked_by_registration
+		and s.booked_by_registration not in reg_by_id
+	]
+	extra_reg_by_id = {}
+	if missing_booked_refs:
+		missing_list = list(set(missing_booked_refs))
+		extra_regs = frappe.get_all(
+			"ConnectFest Registration",
+			or_filters=[["name", "in", missing_list], ["registration_id", "in", missing_list]],
+			fields=reg_fields,
+		)
+		for er in extra_regs:
+			extra_reg_by_id[er.name] = er
+			if er.get("registration_id"):
+				extra_reg_by_id[er.registration_id] = er
+
 	cash_revenue = 0.0
 	online_revenue = 0.0
 	referral_bookings_count = 0
 	accounted_regs = set()
+	chapter_buckets = {}
+
+	def _resolve_chapter_bucket(reg_rec):
+		is_bni = bool(reg_rec and (cint(reg_rec.get("is_bni_member")) or cint(reg_rec.get("is_cnr_member"))))
+		raw_chap = str((reg_rec.get("chapter_name") if reg_rec else "") or "").strip()
+		if not is_bni or not raw_chap or raw_chap.lower() in ("-", "n/a", "na", "none", "null", "others", "other"):
+			return "others", "Others"
+		return raw_chap.lower(), raw_chap
 
 	for s in stalls:
 		if s.status == "Booked":
@@ -1151,14 +1246,108 @@ def get_admin_dashboard_data(**kwargs):
 				pay_id = (reg.razorpay_payment_id or "").strip()
 				if pmode == "referral" or pay_id.startswith("FREE-REF-"):
 					referral_bookings_count += 1
-					continue
-				amt = flt(reg.amount) or flt(pricing.get(s.tier, s.price))
-				if pmode in ("cash", "offline") or pay_id.startswith("CASH"):
-					cash_revenue += amt
 				else:
-					online_revenue += amt
+					amt = flt(reg.amount) or flt(pricing.get(s.tier, s.price))
+					if pmode in ("cash", "offline") or pay_id.startswith("CASH"):
+						cash_revenue += amt
+					else:
+						online_revenue += amt
 			else:
 				online_revenue += flt(pricing.get(s.tier, s.price))
+
+			detail_reg = reg or (extra_reg_by_id.get(s.booked_by_registration) if s.booked_by_registration else None)
+			st_meta = stall_extra_by_num.get(s.stall_number, {})
+			chap_key, chap_label = _resolve_chapter_bucket(detail_reg)
+			if chap_key not in chapter_buckets:
+				chapter_buckets[chap_key] = {
+					"chapter_name": chap_label,
+					"count": 0,
+					"members": [],
+				}
+			reg_pmode = (detail_reg.get("payment_mode") if detail_reg else None) or st_meta.get("payment_mode") or ""
+			reg_pay_id = (detail_reg.get("razorpay_payment_id") if detail_reg else "") or ""
+			if not reg_pmode:
+				if reg_pay_id.startswith("FREE-REF-"):
+					reg_pmode = "Referral"
+				elif reg_pay_id.startswith("CASH"):
+					reg_pmode = "Cash"
+				elif detail_reg:
+					reg_pmode = "Online"
+			ref_code_val = (detail_reg.get("referral_code") if detail_reg else "") or (
+				reg_pay_id[len("FREE-REF-"):] if reg_pay_id.startswith("FREE-REF-") else ""
+			)
+			eff_tier = s.tier or (detail_reg.get("stall_category") if detail_reg else "") or ""
+			chapter_buckets[chap_key]["count"] += 1
+			chapter_buckets[chap_key]["members"].append({
+				"stall_number": s.stall_number,
+				"tier": eff_tier,
+				"stall_category": (detail_reg.get("stall_category") if detail_reg else None) or eff_tier,
+				"dimensions": s.dimensions or "",
+				"block": st_meta.get("block") or "",
+				"zone": st_meta.get("zone") or "",
+				"crn": cint(st_meta.get("crn", 0)),
+				"label": st_meta.get("label") or "",
+				"stall_price": flt(s.price),
+				"stall_status": s.status or "",
+				"name": (detail_reg.get("name") if detail_reg else None) or "",
+				"registration_id": (detail_reg.get("registration_id") if detail_reg else None) or s.booked_by_registration or "",
+				"full_name": (detail_reg.get("full_name") if detail_reg else None) or s.booked_by_name or "",
+				"company_name": (detail_reg.get("company_name") if detail_reg else None) or s.booked_by_company or "",
+				"company_logo": format_full_url(detail_reg.get("company_logo") if detail_reg else ""),
+				"location": (detail_reg.get("location") if detail_reg else None) or "",
+				"gst": (detail_reg.get("gst") if detail_reg else None) or "",
+				"bill": (detail_reg.get("bill") if detail_reg else None) or "",
+				"industry": (detail_reg.get("industry") if detail_reg else None) or "",
+				"segment": (detail_reg.get("segment") if detail_reg else None) or "",
+				"email": (detail_reg.get("email") if detail_reg else None) or st_meta.get("booked_by_email") or "",
+				"mobile_no": (detail_reg.get("mobile_no") if detail_reg else None) or s.booked_by_mobile or "",
+				"status": (detail_reg.get("status") if detail_reg else None) or "",
+				"is_bni_member": 1 if (detail_reg and cint(detail_reg.get("is_bni_member"))) else 0,
+				"is_cnr_member": 1 if (detail_reg and cint(detail_reg.get("is_cnr_member"))) else 0,
+				"region_name": (detail_reg.get("region_name") if detail_reg else None) or "",
+				"chapter_name": chap_label,
+				"raw_chapter_name": (detail_reg.get("chapter_name") if detail_reg else None) or "",
+				"source_of_info": (detail_reg.get("source_of_info") if detail_reg else None) or "",
+				"amount": flt(detail_reg.get("amount")) if detail_reg else flt(pricing.get(s.tier, s.price)),
+				"payment_status": (detail_reg.get("payment_status") if detail_reg else None) or "",
+				"payment_mode": reg_pmode,
+				"razorpay_order_id": (detail_reg.get("razorpay_order_id") if detail_reg else None) or "",
+				"razorpay_payment_id": reg_pay_id,
+				"razorpay_signature": (detail_reg.get("razorpay_signature") if detail_reg else None) or "",
+				"payment_date": str(detail_reg.get("payment_date") or "") if detail_reg else "",
+				"utr_number": (detail_reg.get("utr_number") if detail_reg else None) or "",
+				"payment_image": format_full_url(detail_reg.get("payment_image") if detail_reg else ""),
+				"remarks": (detail_reg.get("remarks") if detail_reg else None) or "",
+				"referral_code": ref_code_val,
+				"pass_code": (detail_reg.get("pass_code") if detail_reg else None) or "",
+				"qr_payload": (detail_reg.get("qr_payload") if detail_reg else None) or "",
+				"checked_in": cint(detail_reg.get("checked_in", 0)) if detail_reg else 0,
+				"checked_in_at": str(detail_reg.get("checked_in_at") or "") if detail_reg else "",
+				"checked_in_by": (detail_reg.get("checked_in_by") if detail_reg else None) or "",
+				"pass_1_image": format_full_url(detail_reg.get("pass_1_image") if detail_reg else ""),
+				"exhibitor_pass_url": format_full_url(detail_reg.get("exhibitor_pass_url") if detail_reg else ""),
+				"pass_2_name": (detail_reg.get("pass_2_name") if detail_reg else None) or "",
+				"pass_2_image": format_full_url(detail_reg.get("pass_2_image") if detail_reg else ""),
+				"pass_2_mobile": (detail_reg.get("pass_2_mobile") if detail_reg else None) or "",
+				"pass_2_email": (detail_reg.get("pass_2_email") if detail_reg else None) or "",
+				"pass_2_pass_code": (detail_reg.get("pass_2_pass_code") if detail_reg else None) or "",
+				"pass_2_qr_payload": (detail_reg.get("pass_2_qr_payload") if detail_reg else None) or "",
+				"pass_2_checked_in": cint(detail_reg.get("pass_2_checked_in", 0)) if detail_reg else 0,
+				"pass_2_checked_in_at": str(detail_reg.get("pass_2_checked_in_at") or "") if detail_reg else "",
+				"pass_2_checked_in_by": (detail_reg.get("pass_2_checked_in_by") if detail_reg else None) or "",
+				"pass_2_pass_url": format_full_url(detail_reg.get("pass_2_pass_url") if detail_reg else ""),
+				"creation": str(detail_reg.get("creation") or "") if detail_reg else "",
+				"modified": str(detail_reg.get("modified") or "") if detail_reg else "",
+			})
+
+	booked_stalls_by_chapter = sorted(
+		chapter_buckets.values(),
+		key=lambda item: (
+			1 if item["chapter_name"] == "Others" else 0,
+			-item["count"],
+			item["chapter_name"].lower(),
+		),
+	)
 
 	for r in paid_regs:
 		if r.name not in accounted_regs:
@@ -1207,6 +1396,7 @@ def get_admin_dashboard_data(**kwargs):
 			"check_in_rate": f"{(visitors_checked_in / visitors_total * 100):.1f}%" if visitors_total else "0%",
 		},
 		"current_pricing": pricing,
+		"booked_stalls_by_chapter": booked_stalls_by_chapter,
 		"stalls": stalls,
 	}
 
