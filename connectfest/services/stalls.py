@@ -400,8 +400,10 @@ def get_stalls(**kwargs):
 				cache.delete(cache.make_key(f"{STALL_LOCK_PREFIX}{stall.stall_number}"))
 				holds_released += 1
 
-			# Only count unblocked stalls in public stats
-			if not stall.is_blocked_by_admin and stall.status != "Blocked":
+			# Normalize blocked status and only count unblocked stalls in available/booked stats
+			if stall.is_blocked_by_admin or stall.status == "Blocked":
+				stall["status"] = "Blocked"
+			else:
 				if t in tier_summary:
 					tier_summary[t]["total"] += 1
 					if stall.status == "Booked":
@@ -424,11 +426,9 @@ def get_stalls(**kwargs):
 		if holds_released > 0:
 			frappe.db.commit()
 
-		# Apply Filters (Public Security: Blocked stalls are strictly hidden from users)
+		# Apply Filters (Blocked stalls are returned with status='Blocked'; holding/booking remains restricted)
 		filtered_stalls = []
 		for s in stalls:
-			if s.get("is_blocked_by_admin") or s.get("status") == "Blocked":
-				continue
 			if filter_tier and (s.tier or "").lower() != filter_tier.lower():
 				continue
 			if filter_status and (s.status or "").lower() != filter_status.lower():
